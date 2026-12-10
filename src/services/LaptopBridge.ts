@@ -60,7 +60,12 @@ function formatFetchError(err: unknown, endpoint: string): string {
 export class LaptopBridge {
   private baseUrl: string;
   private connected = false;
-  private info: { hostname: string; platform: string } | null = null;
+  private info: {
+    hostname: string;
+    platform: string;
+    version?: string;
+    capabilities?: string[];
+  } | null = null;
   private lastError: string | null = null;
 
   constructor(baseUrl = DEFAULT_BRIDGE_URL) {
@@ -71,7 +76,12 @@ export class LaptopBridge {
     return this.connected;
   }
 
-  getInfo(): { hostname: string; platform: string } | null {
+  getInfo(): {
+    hostname: string;
+    platform: string;
+    version?: string;
+    capabilities?: string[];
+  } | null {
     return this.info;
   }
 
@@ -81,7 +91,12 @@ export class LaptopBridge {
 
   async checkHealth(): Promise<{
     connected: boolean;
-    info: { hostname: string; platform: string } | null;
+    info: {
+      hostname: string;
+      platform: string;
+      version?: string;
+      capabilities?: string[];
+    } | null;
     error: string | null;
   }> {
     const endpoint = `${this.baseUrl}/health`;
@@ -108,6 +123,8 @@ export class LaptopBridge {
         ok?: unknown;
         hostname?: string;
         platform?: string;
+        version?: string;
+        capabilities?: unknown;
         error?: string;
       };
       try {
@@ -115,6 +132,8 @@ export class LaptopBridge {
           ok?: unknown;
           hostname?: string;
           platform?: string;
+          version?: string;
+          capabilities?: unknown;
           error?: string;
         };
       } catch {
@@ -130,6 +149,14 @@ export class LaptopBridge {
         this.info = {
           hostname: json.hostname ?? 'Laptop',
           platform: json.platform ?? 'unknown',
+          ...(typeof json.version === 'string' ? { version: json.version } : {}),
+          ...(Array.isArray(json.capabilities)
+            ? {
+                capabilities: json.capabilities.filter(
+                  (c): c is string => typeof c === 'string'
+                ),
+              }
+            : {}),
         };
         this.lastError = null;
         return { connected: true, info: this.info, error: null };
@@ -159,8 +186,14 @@ export class LaptopBridge {
     payload: Record<string, unknown> = {}
   ): Promise<LaptopBridgeResult> {
     const endpoint = `${this.baseUrl}/action`;
+    const timeoutMs =
+      action === 'run_workflow'
+        ? 28000
+        : action === 'send_whatsapp' || action === 'take_screenshot'
+          ? 12000
+          : 4500;
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 4500);
+    const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const res = await fetchLoopback(endpoint, {

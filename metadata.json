@@ -1,6 +1,6 @@
 {
   "name": "MYRA",
   "description": "Real-time voice-to-voice AI companion with a witty, confident persona powered by Gemini Live.",
-  "requestFramePermissions": ["microphone"],
+  "requestFramePermissions": ["microphone", "camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

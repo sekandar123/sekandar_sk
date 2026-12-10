@@ -2,12 +2,17 @@ import type {
   ConnectionStatus,
   LiveFunctionCall,
   LiveFunctionResponse,
+  PreferredLanguage,
+  VoiceName,
+  VoiceToneProfile,
 } from '../types/assistant';
 
 export interface LiveSessionHandlers {
   onStatusChange: (status: ConnectionStatus) => void;
   onSessionReady: () => void;
   onAudio: (base64Pcm: string) => void;
+  onElevenLabsAudio?: (base64Audio: string, text?: string) => void;
+  onVoiceNotice?: (message: string) => void;
   onInputTranscription?: (text: string, finished: boolean) => void;
   onOutputTranscription?: (text: string, finished: boolean) => void;
   onInterrupted: () => void;
@@ -36,7 +41,13 @@ export class LiveSession {
     this.handlers.onStatusChange(next);
   }
 
-  connect(): Promise<void> {
+  connect(options?: {
+    voiceName?: VoiceName;
+    preferredLanguage?: PreferredLanguage;
+    voiceToneProfile?: VoiceToneProfile;
+    voicePitch?: number;
+    voiceSpeed?: number;
+  }): Promise<void> {
     if (this.ws && (this.status === 'connected' || this.status === 'connecting')) {
       return Promise.resolve();
     }
@@ -45,7 +56,18 @@ export class LiveSession {
     this.setStatus('connecting');
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/live`;
+    const params = new URLSearchParams();
+    if (options?.voiceName) params.set('voice', options.voiceName);
+    if (options?.preferredLanguage) params.set('lang', options.preferredLanguage);
+    if (options?.voiceToneProfile) params.set('tone', options.voiceToneProfile);
+    if (options?.voicePitch !== undefined) {
+      params.set('pitch', String(options.voicePitch));
+    }
+    if (options?.voiceSpeed !== undefined) {
+      params.set('rate', String(options.voiceSpeed));
+    }
+    const query = params.toString();
+    const wsUrl = `${protocol}//${window.location.host}/live${query ? `?${query}` : ''}`;
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -84,6 +106,19 @@ export class LiveSession {
           case 'audio':
             if (typeof payload.data === 'string') {
               this.handlers.onAudio(payload.data);
+            }
+            break;
+          case 'elevenlabsAudio':
+            if (typeof payload.data === 'string') {
+              this.handlers.onElevenLabsAudio?.(
+                payload.data,
+                typeof payload.text === 'string' ? payload.text : undefined
+              );
+            }
+            break;
+          case 'voiceNotice':
+            if (typeof payload.message === 'string') {
+              this.handlers.onVoiceNotice?.(payload.message);
             }
             break;
           case 'inputTranscription':
@@ -178,6 +213,12 @@ export class LiveSession {
     }
   }
 
+  sendCancelPlayback(): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(JSON.stringify({ type: 'cancelPlayback' }));
+    }
+  }
+
   sendVideoFrame(base64Jpeg: string, mimeType = 'image/jpeg'): void {
     if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
       this.ws.send(
@@ -189,6 +230,26 @@ export class LiveSession {
   sendScreenShareContext(active: boolean): void {
     if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
       this.ws.send(JSON.stringify({ type: 'screenShareContext', active }));
+    }
+  }
+
+  sendCameraContext(active: boolean): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(JSON.stringify({ type: 'cameraContext', active }));
+    }
+  }
+
+  sendUserText(text: string): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(JSON.stringify({ type: 'userText', text }));
+    }
+  }
+
+  sendLanguageContext(preferredLanguage: PreferredLanguage): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(
+        JSON.stringify({ type: 'languageContext', preferredLanguage })
+      );
     }
   }
 
@@ -264,6 +325,21 @@ export class LiveSession {
     }
   }
 
+  sendVoiceCalibration(calibration: {
+    voiceToneProfile: VoiceToneProfile;
+    voicePitch: number;
+    voiceSpeed: number;
+  }): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(
+        JSON.stringify({
+          type: 'voiceCalibration',
+          ...calibration,
+        })
+      );
+    }
+  }
+
   sendEmotionalMemory(summary: string): void {
     if (
       summary &&
@@ -274,6 +350,19 @@ export class LiveSession {
         JSON.stringify({
           type: 'emotionalMemory',
           summary,
+        })
+      );
+    }
+  }
+
+  sendWhatsAppContactsContext(
+    contacts: Array<{ name: string; phone: string }>
+  ): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(
+        JSON.stringify({
+          type: 'whatsappContactsContext',
+          contacts,
         })
       );
     }

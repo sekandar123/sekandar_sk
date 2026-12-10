@@ -27,6 +27,7 @@ export const LAPTOP_AGENT_SCRIPT = `#!/usr/bin/env node
  */
 import http from 'node:http';
 import os from 'node:os';
+import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 
 const PORT = 3847;
@@ -36,25 +37,50 @@ const PLATFORM = os.platform();
 const APP_MAP = {
   win32: {
     chrome: ['cmd', ['/c', 'start', '', 'chrome']],
+    googlechrome: ['cmd', ['/c', 'start', '', 'chrome']],
     edge: ['cmd', ['/c', 'start', '', 'msedge']],
+    msedge: ['cmd', ['/c', 'start', '', 'msedge']],
     firefox: ['cmd', ['/c', 'start', '', 'firefox']],
+    brave: ['cmd', ['/c', 'start', '', 'brave']],
     vscode: ['cmd', ['/c', 'start', '', 'code']],
     code: ['cmd', ['/c', 'start', '', 'code']],
     notepad: ['notepad.exe', []],
     calculator: ['calc.exe', []],
     calc: ['calc.exe', []],
     terminal: ['cmd', ['/c', 'start', '', 'wt']],
+    wt: ['cmd', ['/c', 'start', '', 'wt']],
+    cmd: ['cmd', ['/c', 'start', '', 'cmd']],
     powershell: ['cmd', ['/c', 'start', '', 'powershell']],
     explorer: ['explorer.exe', []],
+    files: ['explorer.exe', []],
+    fileexplorer: ['explorer.exe', []],
+    thispc: ['explorer.exe', []],
     spotify: ['cmd', ['/c', 'start', '', 'spotify:']],
     whatsapp: ['cmd', ['/c', 'start', '', 'whatsapp:']],
     settings: ['cmd', ['/c', 'start', '', 'ms-settings:']],
     vlc: ['cmd', ['/c', 'start', '', 'vlc']],
+    paint: ['mspaint.exe', []],
+    mspaint: ['mspaint.exe', []],
+    word: ['cmd', ['/c', 'start', '', 'winword']],
+    winword: ['cmd', ['/c', 'start', '', 'winword']],
+    excel: ['cmd', ['/c', 'start', '', 'excel']],
+    powerpoint: ['cmd', ['/c', 'start', '', 'powerpnt']],
+    powerpnt: ['cmd', ['/c', 'start', '', 'powerpnt']],
+    taskmanager: ['taskmgr.exe', []],
+    taskmgr: ['taskmgr.exe', []],
+    controlpanel: ['control.exe', []],
+    control: ['control.exe', []],
+    snippingtool: ['snippingtool.exe', []],
+    camera: ['cmd', ['/c', 'start', '', 'microsoft.windows.camera:']],
+    store: ['cmd', ['/c', 'start', '', 'ms-windows-store:']],
+    clock: ['cmd', ['/c', 'start', '', 'ms-clock:']],
+    photos: ['cmd', ['/c', 'start', '', 'ms-photos:']],
   },
   darwin: {
     chrome: ['open', ['-a', 'Google Chrome']],
     safari: ['open', ['-a', 'Safari']],
     firefox: ['open', ['-a', 'Firefox']],
+    brave: ['open', ['-a', 'Brave Browser']],
     vscode: ['open', ['-a', 'Visual Studio Code']],
     code: ['open', ['-a', 'Visual Studio Code']],
     notes: ['open', ['-a', 'Notes']],
@@ -127,23 +153,360 @@ async function openUrl(rawUrl) {
   return { openedUrl: safeUrl };
 }
 
-async function openApp(rawName) {
-  const key = String(rawName || '')
-    .toLowerCase()
+async function sendWhatsApp(payload = {}) {
+  const rawMessage = typeof payload.message === 'string' ? payload.message : '';
+  const cleanMessage = rawMessage.replace(/\\r/g, '').trim().slice(0, 2000);
+  if (!cleanMessage) {
+    throw new Error('WhatsApp message text is required.');
+  }
+
+  const rawPhone = typeof payload.phone === 'string' ? payload.phone : '';
+  const digits = rawPhone.replace(/[^\\d]/g, '');
+  if (rawPhone.trim() && (digits.length < 7 || digits.length > 15)) {
+    throw new Error('Phone number must contain 7 to 15 digits with country code.');
+  }
+
+  const rawName =
+    typeof payload.contactName === 'string' ? payload.contactName : '';
+  const cleanName = rawName
+    .replace(/[\\r\\n\\t\\x00-\\x1f]/g, ' ')
+    .replace(/\\s+/g, ' ')
     .trim()
-    .replace(/[^a-z0-9_-]/g, '');
+    .slice(0, 80);
+
+  if (!digits && !cleanName) {
+    throw new Error('Recipient phone number or contact name is required.');
+  }
+
+  const autoSend = payload.autoSend !== false;
+
+  if (digits) {
+    const waDesktopUri = \`whatsapp://send?phone=\${digits}&text=\${encodeURIComponent(cleanMessage)}\`;
+    const waWebUrl = \`https://wa.me/\${digits}?text=\${encodeURIComponent(cleanMessage)}\`;
+
+    if (PLATFORM === 'win32') {
+      const ps = [
+        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class MyraWaWin { [DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\\"user32.dll\\")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow); }';",
+        'try { Start-Process $env:MYRA_WA_URI -ErrorAction Stop } catch { Write-Output "URI_FAIL"; exit 0 };',
+        '$wa = $null;',
+        'for ($i = 0; $i -lt 12; $i++) {',
+        '  Start-Sleep -Milliseconds 350;',
+        '  $wa = Get-Process | Where-Object { $_.ProcessName -match "WhatsApp" -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1;',
+        '  if ($wa) { break }',
+        '}',
+        'if (-not $wa) { Write-Output "NO_DESKTOP_WINDOW"; exit 0 };',
+        '[void][MyraWaWin]::ShowWindowAsync($wa.MainWindowHandle, 9);',
+        '[void][MyraWaWin]::SetForegroundWindow($wa.MainWindowHandle);',
+        '$ws = New-Object -ComObject WScript.Shell;',
+        '[void]$ws.AppActivate($wa.Id);',
+        'Start-Sleep -Milliseconds 1200;',
+        'if ($env:MYRA_WA_AUTOSEND -eq "1") {',
+        '  $ws.SendKeys("{ENTER}");',
+        '  Write-Output "SENT_DESKTOP";',
+        '} else {',
+        '  Write-Output "OPENED_DESKTOP";',
+        '}',
+      ].join(' ');
+
+      const out = await runExec(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-Command', ps],
+        {
+          MYRA_WA_URI: waDesktopUri,
+          MYRA_WA_AUTOSEND: autoSend ? '1' : '0',
+        }
+      );
+
+      if (out === 'URI_FAIL') {
+        await openUrl(waWebUrl);
+        return {
+          method: 'wa-me-web',
+          sent: false,
+          requiresManualSend: true,
+          openedUrl: waWebUrl,
+          phone: digits,
+          contactName: cleanName || null,
+        };
+      }
+
+      if (out === 'SENT_DESKTOP') {
+        return {
+          method: 'whatsapp-desktop-uri',
+          sent: true,
+          requiresManualSend: false,
+          phone: digits,
+          contactName: cleanName || null,
+        };
+      }
+
+      return {
+        method: 'whatsapp-desktop-uri',
+        sent: false,
+        requiresManualSend: true,
+        phone: digits,
+        contactName: cleanName || null,
+        status: out || 'OPENED_DESKTOP',
+      };
+    }
+
+    if (PLATFORM === 'darwin') {
+      try {
+        await runExec('open', [waDesktopUri]);
+        return {
+          method: 'whatsapp-desktop-uri',
+          sent: false,
+          requiresManualSend: true,
+          phone: digits,
+          contactName: cleanName || null,
+        };
+      } catch {
+        await openUrl(waWebUrl);
+        return {
+          method: 'wa-me-web',
+          sent: false,
+          requiresManualSend: true,
+          openedUrl: waWebUrl,
+          phone: digits,
+          contactName: cleanName || null,
+        };
+      }
+    }
+
+    await openUrl(waWebUrl);
+    return {
+      method: 'wa-me-web',
+      sent: false,
+      requiresManualSend: true,
+      openedUrl: waWebUrl,
+      phone: digits,
+      contactName: cleanName || null,
+    };
+  }
+
+  // Contact name lookup & message send via WhatsApp Desktop
+  if (PLATFORM === 'win32') {
+    const ps = [
+      "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class MyraWaWin { [DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\\"user32.dll\\")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow); }';",
+      '$wa = Get-Process | Where-Object { $_.ProcessName -match "WhatsApp" -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1;',
+      'if (-not $wa) {',
+      '  try { Start-Process "whatsapp:" -ErrorAction Stop } catch {',
+      '    $app = Get-StartApps | Where-Object { $_.Name -like "*WhatsApp*" } | Select-Object -First 1;',
+      '    if ($app) { Start-Process explorer.exe ("shell:AppsFolder\\\\" + $app.AppID) }',
+      '    else { throw "WhatsApp Desktop is not installed on this Windows PC." }',
+      '  };',
+      '  for ($i = 0; $i -lt 14; $i++) {',
+      '    Start-Sleep -Milliseconds 450;',
+      '    $wa = Get-Process | Where-Object { $_.ProcessName -match "WhatsApp" -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1;',
+      '    if ($wa) { break }',
+      '  }',
+      '}',
+      'if (-not $wa) { throw "Could not find or open the WhatsApp Desktop window." };',
+      '[void][MyraWaWin]::ShowWindowAsync($wa.MainWindowHandle, 9);',
+      '[void][MyraWaWin]::SetForegroundWindow($wa.MainWindowHandle);',
+      '$ws = New-Object -ComObject WScript.Shell;',
+      '[void]$ws.AppActivate($wa.Id);',
+      'Start-Sleep -Milliseconds 550;',
+      '$ws.SendKeys("^f");',
+      'Start-Sleep -Milliseconds 350;',
+      '$ws.SendKeys("^a");',
+      'Set-Clipboard -Value $env:MYRA_WA_CONTACT;',
+      'Start-Sleep -Milliseconds 100;',
+      '$ws.SendKeys("^v");',
+      'Start-Sleep -Milliseconds 1000;',
+      '$ws.SendKeys("{DOWN}");',
+      'Start-Sleep -Milliseconds 200;',
+      '$ws.SendKeys("{ENTER}");',
+      'Start-Sleep -Milliseconds 500;',
+      'Set-Clipboard -Value $env:MYRA_WA_TEXT;',
+      'Start-Sleep -Milliseconds 100;',
+      '$ws.SendKeys("^v");',
+      'Start-Sleep -Milliseconds 300;',
+      'if ($env:MYRA_WA_AUTOSEND -eq "1") {',
+      '  $ws.SendKeys("{ENTER}");',
+      '  Write-Output "SENT_BY_SEARCH";',
+      '} else {',
+      '  Write-Output "DRAFTED_BY_SEARCH";',
+      '}',
+    ].join(' ');
+
+    const out = await runExec(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', ps],
+      {
+        MYRA_WA_CONTACT: cleanName,
+        MYRA_WA_TEXT: cleanMessage,
+        MYRA_WA_AUTOSEND: autoSend ? '1' : '0',
+      }
+    );
+
+    return {
+      method: 'whatsapp-desktop-search',
+      sent: out === 'SENT_BY_SEARCH',
+      requiresManualSend: out !== 'SENT_BY_SEARCH',
+      contactName: cleanName,
+      phone: null,
+    };
+  }
+
+  throw new Error(
+    'Contact-name WhatsApp search automation is supported on Windows WhatsApp Desktop. Save the phone number in Saved Contacts to send via wa.me.'
+  );
+}
+
+
+async function openApp(rawName) {
+  const displayQuery = String(rawName || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9 ._+()-]/g, '')
+    .slice(0, 60);
+  const key = displayQuery
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
   if (!key) throw new Error('Application name is required.');
 
   const platformApps = APP_MAP[PLATFORM] || {};
   const mapped = platformApps[key];
-  if (!mapped) {
-    const supported = Object.keys(platformApps).join(', ');
-    throw new Error(
-      \`App "\${rawName}" is not in the safe allowlist. Supported apps: \${supported}\`
-    );
+  if (mapped) {
+    await runExec(mapped[0], mapped[1]);
+    return { openedApp: displayQuery, method: 'alias' };
   }
-  await runExec(mapped[0], mapped[1]);
-  return { openedApp: key };
+
+  if (PLATFORM === 'win32') {
+    // Safe dynamic lookup across Windows Start Menu Apps and PATH executables via env var (zero command injection)
+    const ps = [
+      '$q = $env:MYRA_APP_QUERY;',
+      '$match = Get-StartApps | Where-Object { $_.Name -like "*$q*" } | Select-Object -First 1;',
+      'if ($match) {',
+      '  Start-Process explorer.exe ("shell:AppsFolder\\\\" + $match.AppID);',
+      '  Write-Output ("STARTAPP:" + $match.Name);',
+      '} else {',
+      '  $cmd = Get-Command $q -ErrorAction SilentlyContinue | Select-Object -First 1;',
+      '  if ($cmd) {',
+      '    Start-Process $cmd.Source;',
+      '    Write-Output ("CMD:" + $cmd.Name);',
+      '  } else {',
+      '    $alt = Get-Command ($q + ".exe") -ErrorAction SilentlyContinue | Select-Object -First 1;',
+      '    if ($alt) { Start-Process $alt.Source; Write-Output ("CMD:" + $alt.Name); }',
+      '    else { throw ("Application not found: " + $q); }',
+      '  }',
+      '}',
+    ].join(' ');
+    const out = await runExec(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', ps],
+      { MYRA_APP_QUERY: displayQuery }
+    );
+    return { openedApp: out || displayQuery, method: 'windows-search' };
+  }
+
+  if (PLATFORM === 'darwin') {
+    await runExec('open', ['-a', displayQuery]);
+    return { openedApp: displayQuery, method: 'macos-open' };
+  }
+
+  await runExec(key, []);
+  return { openedApp: displayQuery, method: 'linux-exec' };
+}
+
+async function windowControl(command, rawTarget) {
+  const cleanCmd = String(command || 'minimize').toLowerCase().trim();
+  const validCmds = ['minimize', 'minimize_all', 'maximize', 'restore', 'close_app'];
+  if (!validCmds.includes(cleanCmd)) {
+    throw new Error(\`Unsupported window command: \${cleanCmd}\`);
+  }
+  const target = String(rawTarget || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9 ._+()-]/g, '')
+    .slice(0, 60);
+
+  if (PLATFORM === 'win32') {
+    if (cleanCmd === 'minimize_all') {
+      const ps = '(New-Object -ComObject Shell.Application).MinimizeAll()';
+      await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+      return { command: cleanCmd, affected: 'all windows' };
+    }
+
+    if (cleanCmd === 'restore' && !target) {
+      const ps = '(New-Object -ComObject Shell.Application).UndoMinimizeAll()';
+      await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+      return { command: cleanCmd, affected: 'all windows' };
+    }
+
+    const ps = [
+      "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class MyraWin { [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\\"user32.dll\\")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow); [DllImport(\\"user32.dll\\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId); }';",
+      '$cmd = $env:MYRA_WIN_CMD;',
+      '$target = $env:MYRA_WIN_TARGET;',
+      '$showCode = if ($cmd -eq "minimize") { 6 } elseif ($cmd -eq "maximize") { 3 } else { 9 };',
+      'if (-not [string]::IsNullOrWhiteSpace($target)) {',
+      '  $procs = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.ProcessName -like "*$target*" -or $_.MainWindowTitle -like "*$target*") };',
+      '  if (-not $procs) { throw ("No open window found matching: " + $target); }',
+      '  $count = 0;',
+      '  foreach ($p in $procs) {',
+      '    if ($cmd -eq "close_app") { [void]$p.CloseMainWindow(); } else { [void][MyraWin]::ShowWindowAsync($p.MainWindowHandle, $showCode); }',
+      '    $count++;',
+      '  }',
+      '  Write-Output ("TARGET_COUNT:" + $count);',
+      '} else {',
+      '  $hwnd = [MyraWin]::GetForegroundWindow();',
+      '  if ($hwnd -eq [IntPtr]::Zero) { throw "No active foreground window found."; }',
+      '  if ($cmd -eq "close_app") {',
+      '    [uint32]$fgPid = 0;',
+      '    [void][MyraWin]::GetWindowThreadProcessId($hwnd, [ref]$fgPid);',
+      '    if ($fgPid -eq 0) { throw "Could not resolve foreground window process."; }',
+      '    [void](Get-Process -Id $fgPid).CloseMainWindow();',
+      '    Write-Output ("FOREGROUND_CLOSED:" + $fgPid);',
+      '  } else {',
+      '    [void][MyraWin]::ShowWindowAsync($hwnd, $showCode);',
+      '    Write-Output "FOREGROUND";',
+      '  }',
+      '}',
+    ].join(' ');
+
+    const out = await runExec(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', ps],
+      { MYRA_WIN_CMD: cleanCmd, MYRA_WIN_TARGET: target }
+    );
+    return { command: cleanCmd, target: target || 'active window', result: out };
+  }
+
+  if (PLATFORM === 'darwin') {
+    if (cleanCmd === 'minimize_all') {
+      await runExec('osascript', [
+        '-e',
+        'tell application "System Events" to set visible of every process whose visible is true and name is not "Finder" to false',
+      ]);
+      return { command: cleanCmd, affected: 'all windows' };
+    }
+    if (target) {
+      const script =
+        cleanCmd === 'close_app'
+          ? 'on run argv\\n tell application (item 1 of argv) to quit\\nend run'
+          : 'on run argv\\n tell application "System Events" to set visible of process (item 1 of argv) to ' +
+            (cleanCmd === 'minimize' ? 'false' : 'true') +
+            '\\nend run';
+      await runExec('osascript', ['-e', script, target]);
+      return { command: cleanCmd, target };
+    }
+    if (cleanCmd === 'minimize') {
+      await runExec('osascript', [
+        '-e',
+        'tell application "System Events" to keystroke "m" using command down',
+      ]);
+      return { command: cleanCmd, target: 'active window' };
+    }
+    throw new Error(\`Window command "\${cleanCmd}" needs a target app on macOS.\`);
+  }
+
+  if (cleanCmd === 'minimize_all') {
+    await runExec('wmctrl', ['-k', 'on']);
+    return { command: cleanCmd, affected: 'all windows' };
+  }
+  if (cleanCmd === 'minimize') {
+    await runExec('xdotool', ['getactivewindow', 'windowminimize']);
+    return { command: cleanCmd, target: 'active window' };
+  }
+  throw new Error(\`Window command "\${cleanCmd}" is not supported on this Linux setup.\`);
 }
 
 async function mediaControl(action) {
@@ -191,17 +554,527 @@ async function mediaControl(action) {
   return { action: clean };
 }
 
-function getSystemInfo() {
-  const totalGb = (os.totalmem() / 1024 ** 3).toFixed(1);
-  const freeGb = (os.freemem() / 1024 ** 3).toFixed(1);
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function focusAppWindowWin32(targetApp) {
+  const clean = String(targetApp || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9 ._+()-]/g, '')
+    .slice(0, 60);
+  if (!clean) return;
+  const ps = [
+    "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class MyraFocusWin { [DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\\"user32.dll\\")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow); }';",
+    '$t = $env:MYRA_FOCUS_TARGET;',
+    '$p = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.ProcessName -like "*$t*" -or $_.MainWindowTitle -like "*$t*") } | Select-Object -First 1;',
+    'if ($p) { [void][MyraFocusWin]::ShowWindowAsync($p.MainWindowHandle, 9); [void][MyraFocusWin]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep -Milliseconds 220; }',
+  ].join(' ');
+  await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+    MYRA_FOCUS_TARGET: clean,
+  });
+}
+
+async function typeText(payload = {}) {
+  const rawText = typeof payload.text === 'string' ? payload.text : '';
+  const cleanText = rawText.replace(/\\r/g, '').slice(0, 4000);
+  if (!cleanText) {
+    throw new Error('Text to type is required.');
+  }
+  const pressEnter = payload.pressEnter === true;
+  const targetApp =
+    typeof payload.targetApp === 'string' ? payload.targetApp.trim() : '';
+
+  if (PLATFORM === 'win32') {
+    if (targetApp) {
+      await focusAppWindowWin32(targetApp);
+    }
+    const ps = [
+      'Set-Clipboard -Value $env:MYRA_TYPE_TEXT;',
+      'Start-Sleep -Milliseconds 120;',
+      '$ws = New-Object -ComObject WScript.Shell;',
+      '$ws.SendKeys("^v");',
+      'if ($env:MYRA_TYPE_ENTER -eq "1") { Start-Sleep -Milliseconds 100; $ws.SendKeys("{ENTER}"); }',
+    ].join(' ');
+    await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      MYRA_TYPE_TEXT: cleanText,
+      MYRA_TYPE_ENTER: pressEnter ? '1' : '0',
+    });
+    return { typedLength: cleanText.length, pressEnter, targetApp: targetApp || null };
+  }
+
+  if (PLATFORM === 'darwin') {
+    const script =
+      'on run argv\\n set the clipboard to (item 1 of argv)\\n tell application "System Events"\\n keystroke "v" using command down\\n' +
+      (pressEnter ? ' key code 36\\n' : '') +
+      ' end tell\\nend run';
+    await runExec('osascript', ['-e', script, cleanText]);
+    return { typedLength: cleanText.length, pressEnter };
+  }
+
+  await runExec('xdotool', ['type', '--delay', '12', cleanText]);
+  if (pressEnter) {
+    await runExec('xdotool', ['key', 'Return']);
+  }
+  return { typedLength: cleanText.length, pressEnter };
+}
+
+const WIN_HOTKEY_MAP = {
+  'ctrl+c': '^c',
+  'ctrl+v': '^v',
+  'ctrl+x': '^x',
+  'ctrl+a': '^a',
+  'ctrl+s': '^s',
+  'ctrl+z': '^z',
+  'ctrl+y': '^y',
+  'ctrl+w': '^w',
+  'ctrl+t': '^t',
+  'ctrl+n': '^n',
+  'ctrl+f': '^f',
+  'ctrl+tab': '^{TAB}',
+  'ctrl+shift+t': '^+t',
+  'alt+tab': '%{TAB}',
+  'alt+f4': '%{F4}',
+  enter: '{ENTER}',
+  escape: '{ESC}',
+  esc: '{ESC}',
+  tab: '{TAB}',
+  backspace: '{BACKSPACE}',
+  space: ' ',
+  up: '{UP}',
+  down: '{DOWN}',
+  left: '{LEFT}',
+  right: '{RIGHT}',
+  pageup: '{PGUP}',
+  pagedown: '{PGDN}',
+  home: '{HOME}',
+  end: '{END}',
+  delete: '{DELETE}',
+  f5: '{F5}',
+  f11: '{F11}',
+  'win+d': 'WIN_D',
+  'win+e': 'WIN_E',
+  'win+l': 'WIN_L',
+};
+
+async function pressHotkey(payload = {}) {
+  const rawShortcut = String(payload.shortcut || '')
+    .toLowerCase()
+    .replace(/\\s+/g, '')
+    .replace(/control/g, 'ctrl')
+    .replace(/return/g, 'enter')
+    .trim();
+  const mapped = WIN_HOTKEY_MAP[rawShortcut];
+  if (!mapped) {
+    throw new Error(
+      \`Unsupported shortcut "\${rawShortcut}". Allowed: \${Object.keys(WIN_HOTKEY_MAP).join(', ')}\`
+    );
+  }
+  const targetApp =
+    typeof payload.targetApp === 'string' ? payload.targetApp.trim() : '';
+
+  if (PLATFORM === 'win32') {
+    if (targetApp) {
+      await focusAppWindowWin32(targetApp);
+    }
+    if (mapped === 'WIN_D') {
+      await runExec('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '(New-Object -ComObject Shell.Application).MinimizeAll()',
+      ]);
+    } else if (mapped === 'WIN_E') {
+      await runExec('explorer.exe', []);
+    } else if (mapped === 'WIN_L') {
+      await runExec('rundll32.exe', ['user32.dll,LockWorkStation']);
+    } else {
+      await runExec(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '$ws = New-Object -ComObject WScript.Shell; $ws.SendKeys($env:MYRA_HOTKEY)',
+        ],
+        { MYRA_HOTKEY: mapped }
+      );
+    }
+    return { shortcut: rawShortcut, targetApp: targetApp || null };
+  }
+
+  if (PLATFORM === 'darwin') {
+    const macMap = {
+      'ctrl+c': 'tell application "System Events" to keystroke "c" using command down',
+      'ctrl+v': 'tell application "System Events" to keystroke "v" using command down',
+      'ctrl+x': 'tell application "System Events" to keystroke "x" using command down',
+      'ctrl+a': 'tell application "System Events" to keystroke "a" using command down',
+      'ctrl+s': 'tell application "System Events" to keystroke "s" using command down',
+      'ctrl+z': 'tell application "System Events" to keystroke "z" using command down',
+      'ctrl+w': 'tell application "System Events" to keystroke "w" using command down',
+      'ctrl+t': 'tell application "System Events" to keystroke "t" using command down',
+      'ctrl+f': 'tell application "System Events" to keystroke "f" using command down',
+      enter: 'tell application "System Events" to key code 36',
+      escape: 'tell application "System Events" to key code 53',
+      esc: 'tell application "System Events" to key code 53',
+      tab: 'tell application "System Events" to key code 48',
+    };
+    const script = macMap[rawShortcut];
+    if (!script) throw new Error(\`Shortcut "\${rawShortcut}" is not mapped on macOS.\`);
+    await runExec('osascript', ['-e', script]);
+    return { shortcut: rawShortcut };
+  }
+
+  const linuxKey = rawShortcut
+    .replace('enter', 'Return')
+    .replace('escape', 'Escape')
+    .replace('esc', 'Escape');
+  await runExec('xdotool', ['key', linuxKey]);
+  return { shortcut: rawShortcut };
+}
+
+async function mouseAction(payload = {}) {
+  const action = String(payload.action || 'click').toLowerCase().trim();
+  const allowed = ['click', 'double_click', 'right_click', 'scroll_up', 'scroll_down'];
+  if (!allowed.includes(action)) {
+    throw new Error(\`Unsupported mouse action: \${action}\`);
+  }
+  const amount = Math.max(1, Math.min(10, Math.round(Number(payload.amount || 4) || 4)));
+
+  if (PLATFORM === 'win32') {
+    const ps = [
+      "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class MyraMouse { [DllImport(\\"user32.dll\\")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo); }';",
+      '$a = $env:MYRA_MOUSE_ACTION;',
+      '$n = [int]$env:MYRA_MOUSE_AMOUNT;',
+      'if ($a -eq "click") { [MyraMouse]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero); [MyraMouse]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero); }',
+      'elseif ($a -eq "double_click") { [MyraMouse]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero); [MyraMouse]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [MyraMouse]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero); [MyraMouse]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero); }',
+      'elseif ($a -eq "right_click") { [MyraMouse]::mouse_event(0x0008,0,0,0,[UIntPtr]::Zero); [MyraMouse]::mouse_event(0x0010,0,0,0,[UIntPtr]::Zero); }',
+      'elseif ($a -eq "scroll_up") { [MyraMouse]::mouse_event(0x0800,0,0,(120 * $n),[UIntPtr]::Zero); }',
+      'elseif ($a -eq "scroll_down") { [MyraMouse]::mouse_event(0x0800,0,0,(-120 * $n),[UIntPtr]::Zero); }',
+    ].join(' ');
+    await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      MYRA_MOUSE_ACTION: action,
+      MYRA_MOUSE_AMOUNT: String(amount),
+    });
+    return { action, amount };
+  }
+
+  if (PLATFORM === 'linux') {
+    const map = {
+      click: ['click', '1'],
+      double_click: ['click', '--repeat', '2', '1'],
+      right_click: ['click', '3'],
+      scroll_up: ['click', '--repeat', String(amount), '4'],
+      scroll_down: ['click', '--repeat', String(amount), '5'],
+    };
+    await runExec('xdotool', map[action]);
+    return { action, amount };
+  }
+
+  throw new Error('Mouse automation requires Windows or Linux xdotool.');
+}
+
+async function brightnessControl(payload = {}) {
+  const mode = String(payload.mode || 'set').toLowerCase().trim();
+  const targetLevel =
+    payload.level !== undefined && Number.isFinite(Number(payload.level))
+      ? Math.max(0, Math.min(100, Math.round(Number(payload.level))))
+      : null;
+
+  if (PLATFORM === 'win32') {
+    const ps = [
+      '$m = $env:MYRA_BRIGHT_MODE;',
+      '$lvl = $env:MYRA_BRIGHT_LEVEL;',
+      '$curObj = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue | Select-Object -First 1;',
+      'if (-not $curObj) { throw "Display brightness control is not supported on this monitor (external HDMI/DP monitors use hardware buttons)." }',
+      '$cur = [int]$curObj.CurrentBrightness;',
+      '$next = if ($m -eq "up") { [Math]::Min(100, $cur + 15) } elseif ($m -eq "down") { [Math]::Max(5, $cur - 15) } else { [int]$lvl };',
+      '$methods = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1;',
+      'Invoke-CimMethod -InputObject $methods -MethodName WmiSetBrightness -Arguments @{ Timeout = 1; Brightness = [byte]$next } | Out-Null;',
+      'Write-Output $next;',
+    ].join(' ');
+    const out = await runExec(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', ps],
+      {
+        MYRA_BRIGHT_MODE: mode,
+        MYRA_BRIGHT_LEVEL: String(targetLevel ?? 70),
+      }
+    );
+    return { brightness: Number(out) || targetLevel || 70 };
+  }
+
+  if (PLATFORM === 'darwin') {
+    const key = mode === 'down' ? 145 : 144;
+    await runExec('osascript', [
+      '-e',
+      \`tell application "System Events" to key code \${key}\`,
+    ]);
+    return { mode };
+  }
+
+  const arg = mode === 'up' ? '+15%' : mode === 'down' ? '15%-' : \`\${targetLevel ?? 70}%\`;
+  await runExec('brightnessctl', ['set', arg]);
+  return { mode, level: targetLevel };
+}
+
+async function powerControl(payload = {}) {
+  const command = String(payload.command || '').toLowerCase().trim();
+  const allowed = ['lock', 'sleep', 'shutdown', 'restart', 'cancel_shutdown'];
+  if (!allowed.includes(command)) {
+    throw new Error(\`Unsupported power command: \${command}\`);
+  }
+
+  if (PLATFORM === 'win32') {
+    if (command === 'lock') {
+      await runExec('rundll32.exe', ['user32.dll,LockWorkStation']);
+      return { command, message: 'Laptop screen locked.' };
+    }
+    if (command === 'sleep') {
+      await runExec('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']);
+      return { command, message: 'Laptop entering sleep mode.' };
+    }
+    if (command === 'shutdown') {
+      await runExec('shutdown.exe', ['/s', '/t', '15', '/c', 'MYRA scheduled shutdown in 15 seconds']);
+      return { command, message: 'Shutdown scheduled in 15 seconds (say cancel shutdown to abort).' };
+    }
+    if (command === 'restart') {
+      await runExec('shutdown.exe', ['/r', '/t', '15', '/c', 'MYRA scheduled restart in 15 seconds']);
+      return { command, message: 'Restart scheduled in 15 seconds (say cancel shutdown to abort).' };
+    }
+    await runExec('shutdown.exe', ['/a']);
+    return { command, message: 'Scheduled shutdown/restart cancelled.' };
+  }
+
+  if (PLATFORM === 'darwin') {
+    if (command === 'lock') {
+      await runExec('pmset', ['displaysleepnow']);
+      return { command, message: 'Display slept/locked.' };
+    }
+    if (command === 'sleep') {
+      await runExec('pmset', ['sleepnow']);
+      return { command, message: 'Mac entering sleep mode.' };
+    }
+    throw new Error(\`Power command "\${command}" requires admin privileges on macOS.\`);
+  }
+
+  if (command === 'lock') {
+    await runExec('loginctl', ['lock-session']);
+    return { command, message: 'Screen locked.' };
+  }
+  if (command === 'sleep') {
+    await runExec('systemctl', ['suspend']);
+    return { command, message: 'Laptop suspended.' };
+  }
+  throw new Error(\`Power command "\${command}" is restricted on Linux.\`);
+}
+
+async function takeScreenshot() {
+  const desktopDir = os.homedir() + '/Desktop';
+  const baseDir = fs.existsSync(desktopDir) ? desktopDir : os.homedir();
+  const outDir = baseDir + '/MYRA-Screenshots';
+  fs.mkdirSync(outDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const filePath = outDir + '/myra-shot-' + stamp + '.png';
+
+  if (PLATFORM === 'win32') {
+    const ps = [
+      'Add-Type -AssemblyName System.Windows.Forms,System.Drawing;',
+      '$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds;',
+      '$bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height);',
+      '$g = [System.Drawing.Graphics]::FromImage($bmp);',
+      '$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size);',
+      '$bmp.Save($env:MYRA_SHOT_PATH, [System.Drawing.Imaging.ImageFormat]::Png);',
+      '$g.Dispose(); $bmp.Dispose();',
+      'Write-Output ($bounds.Width.ToString() + "x" + $bounds.Height.ToString());',
+    ].join(' ');
+    const dims = await runExec(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', ps],
+      { MYRA_SHOT_PATH: filePath }
+    );
+    return { savedPath: filePath, resolution: dims || null };
+  }
+
+  if (PLATFORM === 'darwin') {
+    await runExec('screencapture', ['-x', filePath]);
+    return { savedPath: filePath, resolution: null };
+  }
+
+  await runExec('scrot', [filePath]);
+  return { savedPath: filePath, resolution: null };
+}
+
+async function executeAction(action, payload = {}) {
+  if (action === 'open_app') return openApp(payload.appName);
+  if (action === 'open_url') return openUrl(payload.url);
+  if (action === 'media_control') return mediaControl(payload.action);
+  if (action === 'window_control') return windowControl(payload.command, payload.target);
+  if (action === 'send_whatsapp') return sendWhatsApp(payload);
+  if (action === 'system_info') return getSystemInfo();
+  if (action === 'type_text') return typeText(payload);
+  if (action === 'press_hotkey') return pressHotkey(payload);
+  if (action === 'mouse_action') return mouseAction(payload);
+  if (action === 'brightness_control') return brightnessControl(payload);
+  if (action === 'power_control') return powerControl(payload);
+  if (action === 'take_screenshot') return takeScreenshot();
+  throw new Error(\`Unknown action: \${action}\`);
+}
+
+async function runWorkflow(payload = {}) {
+  const steps = Array.isArray(payload.steps) ? payload.steps : [];
+  if (steps.length === 0) {
+    throw new Error('Workflow requires at least one step.');
+  }
+  if (steps.length > 12) {
+    throw new Error('Workflow cannot exceed 12 steps.');
+  }
+  const results = [];
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i] || {};
+    const stepAction = String(step.action || '').trim();
+    if (!stepAction || stepAction === 'run_workflow') {
+      throw new Error(\`Invalid workflow step action at index \${i}\`);
+    }
+    const res = await executeAction(stepAction, step.payload || {});
+    results.push({ step: i + 1, action: stepAction, ok: true, result: res });
+    const delayMs =
+      step.delayMs !== undefined
+        ? Math.max(100, Math.min(10000, Math.round(Number(step.delayMs) || 500)))
+        : i < steps.length - 1
+          ? 650
+          : 0;
+    if (delayMs > 0) {
+      await sleepMs(delayMs);
+    }
+  }
+  return {
+    workflowName: typeof payload.name === 'string' ? payload.name : 'Automation',
+    completedSteps: results.length,
+    results,
+  };
+}
+
+let prevCpuSnapshot = null;
+let cachedBattery = { at: 0, batteryPercent: null, isCharging: null };
+
+function readCpuUsagePercent() {
+  const cpus = os.cpus();
+  let idle = 0;
+  let total = 0;
+  for (const cpu of cpus) {
+    const t = cpu.times;
+    idle += t.idle;
+    total += t.user + t.nice + t.sys + t.irq + t.idle;
+  }
+  const current = { idle, total };
+  if (!prevCpuSnapshot) {
+    prevCpuSnapshot = current;
+    const load1m = os.loadavg()[0] || 0;
+    const est = cpus.length > 0 ? Math.round(Math.min(100, (load1m / cpus.length) * 100)) : 0;
+    return est;
+  }
+  const idleDiff = current.idle - prevCpuSnapshot.idle;
+  const totalDiff = current.total - prevCpuSnapshot.total;
+  prevCpuSnapshot = current;
+  if (totalDiff <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((1 - idleDiff / totalDiff) * 100)));
+}
+
+async function readBatteryStatus() {
+  const now = Date.now();
+  if (now - cachedBattery.at < 10000) {
+    return {
+      batteryPercent: cachedBattery.batteryPercent,
+      isCharging: cachedBattery.isCharging,
+    };
+  }
+
+  let batteryPercent = null;
+  let isCharging = null;
+
+  try {
+    if (PLATFORM === 'win32') {
+      const ps =
+        '$b = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1 EstimatedChargeRemaining, BatteryStatus; if ($b) { $b | ConvertTo-Json -Compress }';
+      const out = await runExec('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        ps,
+      ]);
+      if (out) {
+        const parsed = JSON.parse(out);
+        if (typeof parsed.EstimatedChargeRemaining === 'number') {
+          batteryPercent = Math.max(
+            0,
+            Math.min(100, Math.round(parsed.EstimatedChargeRemaining))
+          );
+        }
+        if (typeof parsed.BatteryStatus === 'number') {
+          isCharging = parsed.BatteryStatus === 2 || parsed.BatteryStatus === 6;
+        }
+      }
+    } else if (PLATFORM === 'darwin') {
+      const out = await runExec('pmset', ['-g', 'batt']);
+      const pctMatch = out.match(/(\\d+)%/);
+      if (pctMatch) {
+        batteryPercent = Math.max(0, Math.min(100, Number(pctMatch[1])));
+      }
+      isCharging = /AC Power|charging/i.test(out) && !/discharging/i.test(out);
+    } else {
+      const base = '/sys/class/power_supply';
+      if (fs.existsSync(base)) {
+        const batDir = fs.readdirSync(base).find((d) => /^BAT/i.test(d));
+        if (batDir) {
+          const capPath = base + '/' + batDir + '/capacity';
+          const statusPath = base + '/' + batDir + '/status';
+          if (fs.existsSync(capPath)) {
+            const val = Number(fs.readFileSync(capPath, 'utf8').trim());
+            if (Number.isFinite(val)) {
+              batteryPercent = Math.max(0, Math.min(100, Math.round(val)));
+            }
+          }
+          if (fs.existsSync(statusPath)) {
+            const st = fs.readFileSync(statusPath, 'utf8').trim();
+            isCharging = /charging|full/i.test(st) && !/discharging/i.test(st);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unsupported battery queries on desktops
+  }
+
+  cachedBattery = { at: now, batteryPercent, isCharging };
+  return { batteryPercent, isCharging };
+}
+
+async function getSystemInfo() {
+  const totalBytes = os.totalmem();
+  const freeBytes = os.freemem();
+  const usedBytes = Math.max(0, totalBytes - freeBytes);
+  const totalGb = Number((totalBytes / 1024 ** 3).toFixed(1));
+  const freeGb = Number((freeBytes / 1024 ** 3).toFixed(1));
+  const usedGb = Number((usedBytes / 1024 ** 3).toFixed(1));
+  const ramUsagePercent =
+    totalBytes > 0 ? Math.max(0, Math.min(100, Math.round((usedBytes / totalBytes) * 100))) : 0;
+  const cpuUsagePercent = readCpuUsagePercent();
+  const batt = await readBatteryStatus();
+
   return {
     hostname: os.hostname(),
     platform: PLATFORM,
     release: os.release(),
     arch: os.arch(),
     cpuCount: os.cpus().length,
-    totalRamGb: Number(totalGb),
-    freeRamGb: Number(freeGb),
+    cpuUsagePercent,
+    totalRamGb: totalGb,
+    freeRamGb: freeGb,
+    usedRamGb: usedGb,
+    ramUsagePercent,
+    batteryPercent: batt.batteryPercent,
+    isCharging: batt.isCharging,
     uptimeMinutes: Math.round(os.uptime() / 60),
   };
 }
@@ -275,6 +1148,22 @@ const server = http.createServer(async (req, res) => {
       sendJson(req, res, 200, {
         ok: true,
         service: 'myra-laptop-companion',
+        version: '3.0.0',
+        capabilities: [
+          'open_app',
+          'open_url',
+          'media_control',
+          'window_control',
+          'send_whatsapp',
+          'system_info',
+          'type_text',
+          'press_hotkey',
+          'mouse_action',
+          'brightness_control',
+          'power_control',
+          'take_screenshot',
+          'run_workflow',
+        ],
         host: HOST,
         port: PORT,
         hostname: os.hostname(),
@@ -293,18 +1182,10 @@ const server = http.createServer(async (req, res) => {
       req.on('end', async () => {
         try {
           const { action, payload = {} } = JSON.parse(body || '{}');
-          let result;
-          if (action === 'open_app') {
-            result = await openApp(payload.appName);
-          } else if (action === 'open_url') {
-            result = await openUrl(payload.url);
-          } else if (action === 'media_control') {
-            result = await mediaControl(payload.action);
-          } else if (action === 'system_info') {
-            result = getSystemInfo();
-          } else {
-            throw new Error(\`Unknown action: \${action}\`);
-          }
+          const result =
+            action === 'run_workflow'
+              ? await runWorkflow(payload)
+              : await executeAction(action, payload);
 
           sendJson(req, res, 200, { ok: true, ...result });
         } catch (err) {
