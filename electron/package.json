@@ -1,0 +1,19 @@
+{
+  "name": "myra-ai-desktop",
+  "productName": "MYRA AI",
+  "version": "1.0.0",
+  "description": "MYRA AI Private Owner-Controlled Windows 10 Desktop Application",
+  "main": "main.js",
+  "private": true,
+  "author": "MYRA AI Owner",
+  "scripts": {
+    "start": "electron .",
+    "verify": "node --check main.js && node --check preload.js",
+    "pack:win": "electron-builder --win dir --x64 --config electron-builder.yml",
+    "dist:win": "electron-builder --win nsis --x64 --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  }
+}

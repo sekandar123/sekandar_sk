@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+    <title>MYRA AI — Server Connection</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        background: #050d1a;
+        color: #e2e8f0;
+        font-family: "Segoe UI", system-ui, sans-serif;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        height: 100vh;
+        justify-content: center;
+      }
+      h1 { font-size: 16px; color: #fff; }
+      p { font-size: 12px; color: #94a3b8; line-height: 1.5; }
+      label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #67e8f9; display: block; margin-bottom: 6px; }
+      input {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(34, 211, 238, 0.35);
+        background: #02060f;
+        color: #fff;
+        font-size: 13px;
+        outline: none;
+      }
+      input:focus { border-color: #22d3ee; }
+      .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px; }
+      button {
+        border: none;
+        border-radius: 10px;
+        padding: 9px 16px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .cancel { background: #0f172a; color: #cbd5e1; border: 1px solid #334155; }
+      .save { background: #06b6d4; color: #02060f; }
+      .msg { font-size: 11px; color: #fda4af; min-height: 14px; }
+    </style>
+  </head>
+  <body>
+    <div>
+      <h1>MYRA AI Server Connection</h1>
+      <p>Connect to your hosted HTTPS backend URL. No API keys are stored on this laptop.</p>
+    </div>
+    <div>
+      <label for="urlInput">Backend HTTPS URL</label>
+      <input id="urlInput" type="url" placeholder="https://your-myra-server.example.com" />
+    </div>
+    <div class="msg" id="msg"></div>
+    <div class="row">
+      <button class="cancel" id="cancelBtn" type="button">Cancel</button>
+      <button class="save" id="saveBtn" type="button">Save &amp; Reconnect</button>
+    </div>
+    <script>
+      const input = document.getElementById('urlInput');
+      const msg = document.getElementById('msg');
+      (async () => {
+        try {
+          const info = await window.myraDesktop.getInfo();
+          if (info && info.serverUrl) input.value = info.serverUrl;
+        } catch {}
+      })();
+      document.getElementById('cancelBtn').addEventListener('click', () => window.close());
+      document.getElementById('saveBtn').addEventListener('click', async () => {
+        const val = input.value.trim();
+        if (!val.startsWith('https://') && !val.startsWith('http://localhost') && !val.startsWith('http://127.0.0.1')) {
+          msg.textContent = 'Please use a valid HTTPS URL (or localhost for local development).';
+          return;
+        }
+        msg.textContent = '';
+        await window.myraDesktop.setServerUrl(val);
+      });
+    </script>
+  </body>
+</html>

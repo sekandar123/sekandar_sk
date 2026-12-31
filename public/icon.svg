@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="46%" r="58%">
+      <stop offset="0%" stop-color="#4c1d95" stop-opacity="0.72" />
+      <stop offset="55%" stop-color="#1e1b4b" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#050711" stop-opacity="1" />
+    </radialGradient>
+    <linearGradient id="ringGrad" x1="15%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#c084fc" />
+      <stop offset="50%" stop-color="#8b5cf6" />
+      <stop offset="100%" stop-color="#22d3ee" />
+    </linearGradient>
+    <linearGradient id="innerGrad" x1="25%" y1="15%" x2="75%" y2="85%">
+      <stop offset="0%" stop-color="#f5d0fe" />
+      <stop offset="48%" stop-color="#a855f7" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="#050711" />
+  <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
+
+  <!-- Outer orbital halo -->
+  <circle cx="256" cy="256" r="176" stroke="url(#ringGrad)" stroke-width="10" stroke-opacity="0.32" />
+  <circle cx="256" cy="256" r="154" stroke="url(#ringGrad)" stroke-width="14" stroke-linecap="round" stroke-dasharray="680 120" />
+
+  <!-- Inner futuristic resonance ring -->
+  <circle cx="256" cy="256" r="122" fill="#090818" fill-opacity="0.88" stroke="#a855f7" stroke-opacity="0.4" stroke-width="3" />
+
+  <!-- Stylized MYRA M emblem + neural voice core -->
+  <path
+    d="M168 322 V204 C168 193 181 188 189 196 L256 266 L323 196 C331 188 344 193 344 204 V322"
+    stroke="url(#innerGrad)"
+    stroke-width="26"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Luminous central voice star / core node -->
+  <circle cx="256" cy="176" r="15" fill="#22d3ee" />
+  <circle cx="256" cy="176" r="26" stroke="#c084fc" stroke-opacity="0.55" stroke-width="3" />
+</svg>

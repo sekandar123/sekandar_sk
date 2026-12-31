@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { authorizedFetch as fetch } from '../services/DeviceAuthService';
+import {
+  normalizeNetworkError,
+  parseJsonResponse,
+  safeParseJsonBody,
+} from '../utils/safeFetchJson';
 import {
   AlertCircle,
+  AppWindow,
+  ArrowUp,
   AudioLines,
   Camera,
   Check,
@@ -8,11 +16,14 @@ import {
   Cpu,
   Download,
   ExternalLink,
-  Eye,
-  EyeOff,
+  FileText,
+  Folder,
   Globe,
+  Hand,
+  HardDrive,
   Keyboard,
   Laptop,
+  LayoutGrid,
   Loader2,
   Lock,
   Maximize2,
@@ -24,19 +35,26 @@ import {
   Minimize2,
   Monitor,
   MonitorOff,
+  Moon,
   MousePointerClick,
+  OctagonAlert,
+  Phone,
   PhoneOff,
   Play,
   Power,
+  Radio,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Sun,
   SwitchCamera,
+  Terminal,
   Timer,
   Trash2,
   Video,
@@ -47,26 +65,73 @@ import {
   Workflow,
   X,
   Zap,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
+import { HAND_CONNECTIONS } from '../services/HandGestureEngine';
 import { MyraAssistant } from '../services/MyraAssistant';
-import {
-  AssistantScene,
-  type CameraZoomRequest,
-} from '../three/AssistantScene';
 import type {
   AmbientMood,
   AssistantSnapshot,
   AssistantState,
   AutomationWorkflowStep,
   CameraPreset,
+  IncomingWhatsAppEvent,
   PendingLaptopAction,
+  PersonalWhatsAppSnapshot,
+  PhoneCallSnapshot,
   PreferredLanguage,
 } from '../types/assistant';
+import {
+  Avatar1DStage,
+  type CameraZoomRequest,
+  type CharacterTurnRequest,
+} from './Avatar1DStage';
 import { ConversationPanel } from './ConversationPanel';
+import { DualControlPanel } from './DualControlPanel';
+import { GoogleMapsModal } from './GoogleMapsModal';
+import { MemoryDashboardModal } from './MemoryDashboardModal';
+import { MobileConnectModal } from './MobileConnectModal';
+import { MyraBrowserModal } from './MyraBrowserModal';
+import { PersonalWhatsAppModal } from './PersonalWhatsAppModal';
+import { PhoneCallDrawer } from './PhoneCallDrawer';
+import { RightControlSidebar } from './RightControlSidebar';
 import { SettingsMenu } from './SettingsMenu';
+import { ThreeDAnimationStage } from './ThreeDAnimationStage';
 import { VoiceSettingsPanel } from './VoiceSettingsPanel';
+import { VSCodeStudioModal } from './VSCodeStudioModal';
+import {
+  LiveScreenRgbGlow,
+  loadRgbLightingSettings,
+  saveRgbLightingSettings,
+  type RgbLightingSettings,
+} from './LiveScreenRgbGlow';
+import { RgbLightingControls } from './RgbLightingControls';
+import { AgentCommPanel } from './AgentCommPanel';
+import { AgentIntroSequence } from './AgentIntroSequence';
+import { AgentWorkspaceView } from './AgentWorkspaceView';
+import { AgentPersonalWorkspaceShell } from './workspace-modules/AgentPersonalWorkspaceShell';
+import {
+  AGENT_ORDER,
+  AGENT_REGISTRY,
+  type MultiAgentSnapshot,
+} from '../types/agents';
+import { memoryService } from '../services/MemoryService';
+import {
+  ClapDetector,
+  type ClapDetectorSnapshot,
+  type ClapSensitivity,
+} from '../services/ClapDetector';
+import { MyraHoloStageOverlay } from './MyraHoloStageOverlay';
+import { MyraWakeSleepOverlay } from './MyraWakeSleepOverlay';
+import {
+  MyraStatusTranscriptHud,
+  type MyraLifecycleState,
+} from './MyraStatusTranscriptHud';
+import { MyraBootSequence } from './MyraBootSequence';
+import {
+  CommandCentreShell,
+  type CommandNavKey,
+} from './CommandCentreShell';
+import type { AgentId } from '../types/agents';
 
 const MOOD_ACCENTS: Record<AmbientMood, string> = {
   cyan: 'text-cyan-300',
@@ -83,14 +148,10 @@ const QUICK_LANGUAGES: Array<{ id: PreferredLanguage; short: string }> = [
   { id: 'hi', short: 'हिन्दी' },
 ];
 
-const CAMERA_LABELS: Array<{ id: CameraPreset; label: string }> = [
-  { id: 'portrait', label: 'Portrait' },
-  { id: 'fullbody', label: 'Full' },
-  { id: 'closeup', label: 'Close-Up' },
-  { id: 'threequarter', label: '3/4' },
-  { id: 'leftside', label: 'Left' },
-  { id: 'rightside', label: 'Right' },
-  { id: 'back', label: 'Back' },
+const REMIX_STARTER_PROMPTS = [
+  'Remix a sleek futuristic personal AI studio website with glassmorphism showcase cards, interactive theme switcher, live waveform visualizer, and responsive navigation.',
+  'Remix an ultra-clean SaaS creative workspace dashboard with modular KPI tiles, interactive charts, command palette modal, and dark glass surfaces.',
+  'Remix an atmospheric audio & 3D motion portfolio with animated hero typography, filterable project grid, and interactive project preview drawer.',
 ];
 
 function formatCountdown(totalSeconds: number): string {
@@ -108,7 +169,9 @@ function getStateMeta(
   state: AssistantState,
   isMuted: boolean,
   isThinking: boolean,
-  silenceRequested: boolean
+  silenceRequested: boolean,
+  voiceLockBlocked: boolean,
+  awaitingMyraFirstTurn?: boolean
 ): { label: string; dotClass: string } {
   if (isThinking) {
     return { label: 'Thinking', dotClass: 'bg-purple-400' };
@@ -117,7 +180,13 @@ function getStateMeta(
     case 'connecting':
       return { label: 'Connecting', dotClass: 'bg-amber-400' };
     case 'listening':
+      if (awaitingMyraFirstTurn) {
+        return { label: 'MYRA Speaking First', dotClass: 'bg-emerald-400' };
+      }
       if (isMuted) return { label: 'Mic Muted', dotClass: 'bg-amber-400' };
+      if (voiceLockBlocked) {
+        return { label: 'Other Voice Ignored', dotClass: 'bg-amber-400' };
+      }
       if (silenceRequested) return { label: 'Quiet', dotClass: 'bg-slate-400' };
       return { label: 'Listening', dotClass: 'bg-cyan-400' };
     case 'speaking':
@@ -139,15 +208,282 @@ export function AssistantUI() {
   const [conversationOpen, setConversationOpen] = useState(false);
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
   const [voicePanelOpen, setVoicePanelOpen] = useState(false);
+  const [phonePanelOpen, setPhonePanelOpen] = useState(false);
+  const [browserModalOpen, setBrowserModalOpen] = useState(false);
+  const [browserRequestedUrl, setBrowserRequestedUrl] = useState<string | null>(
+    null
+  );
+  const [mobileModalOpen, setMobileModalOpen] = useState(false);
+  const [memoryModalOpen, setMemoryModalOpen] = useState(false);
+  const [vsCodeModalOpen, setVsCodeModalOpen] = useState(false);
+  const [mapsModalOpen, setMapsModalOpen] = useState(false);
+  const [dualControlPanelOpen, setDualControlPanelOpen] = useState(false);
+  const [agentCommOpen, setAgentCommOpen] = useState(false);
+  const [myraWorkspaceOpen, setMyraWorkspaceOpen] = useState(false);
+  const [agentSnap, setAgentSnap] = useState<MultiAgentSnapshot>(() =>
+    assistant.getAgentOrchestrator().getSnapshot()
+  );
+  useEffect(() => {
+    if (agentSnap.activeAgent !== 'myra' && myraWorkspaceOpen) {
+      setMyraWorkspaceOpen(false);
+    }
+  }, [agentSnap.activeAgent, myraWorkspaceOpen]);
+
+  // ── Cinematic Boot Sequence & Command Centre State ──
+  const [bootDone, setBootDone] = useState(false);
+  const [centerView, setCenterView] = useState<'orb' | 'avatar'>('orb');
+  const [commandMode, setCommandMode] = useState<'voice' | 'chat'>('voice');
+  const [activeNav, setActiveNav] = useState<CommandNavKey>('overview');
+
+  // ── Double-Clap Wake / Standby Sleep Mode State ──
+  const [isSleeping, setIsSleeping] = useState(false);
+  const [wakePulseId, setWakePulseId] = useState(0);
+  const [isWakingPulse, setIsWakingPulse] = useState(false);
+  const [interruptedPulse, setInterruptedPulse] = useState(false);
+  const [clapWindowMs, setClapWindowMs] = useState(700);
+  const [clapSensitivity, setClapSensitivity] = useState<ClapSensitivity>('balanced');
+  const [clapSnap, setClapSnap] = useState<ClapDetectorSnapshot>({
+    enabled: false,
+    listening: false,
+    permission: 'idle',
+    clapProgress: 0,
+    error: null,
+    lastClapAt: null,
+  });
+  const clapDetectorRef = useRef<ClapDetector | null>(null);
+  const wakePulseTimerRef = useRef<number | null>(null);
+  const isSleepingRef = useRef(isSleeping);
+  const snapshotRef = useRef(snapshot);
+  const agentSnapRef = useRef(agentSnap);
+  isSleepingRef.current = isSleeping;
+  snapshotRef.current = snapshot;
+  agentSnapRef.current = agentSnap;
+
+  // Flash explicit INTERRUPTED state briefly whenever owner interrupts MYRA mid-speech
+  useEffect(() => {
+    if (!snapshot.lastInterruptedAt) return;
+    setInterruptedPulse(true);
+    const t = window.setTimeout(() => setInterruptedPulse(false), 1400);
+    return () => window.clearTimeout(t);
+  }, [snapshot.lastInterruptedAt]);
+
+  const handleChangeClapWindow = useCallback((maxMs: number) => {
+    setClapWindowMs(maxMs);
+    clapDetectorRef.current?.setDoubleClapWindow(180, maxMs);
+  }, []);
+
+  const handleChangeClapSensitivity = useCallback((level: ClapSensitivity) => {
+    setClapSensitivity(level);
+    clapDetectorRef.current?.setSensitivity(level);
+  }, []);
+
+  const triggerWakeMyra = useCallback(async () => {
+    setIsSleeping(false);
+    setWakePulseId((n) => n + 1);
+    setIsWakingPulse(true);
+    if (wakePulseTimerRef.current !== null) {
+      window.clearTimeout(wakePulseTimerRef.current);
+    }
+    wakePulseTimerRef.current = window.setTimeout(() => {
+      setIsWakingPulse(false);
+    }, 1150);
+
+    if (agentSnapRef.current.activeAgent !== 'myra') {
+      await assistant
+        .getAgentOrchestrator()
+        .return_to_myra({ speak: false, immediateSwitch: true });
+    }
+    if (snapshotRef.current.state === 'idle') {
+      void assistant.connect({ skipOpeningGreeting: true });
+    }
+    void assistant.playWakeGreeting();
+  }, [assistant]);
+
+  const triggerSleepMyra = useCallback(() => {
+    setIsSleeping(true);
+    setIsWakingPulse(false);
+    assistant.stopSpeaking();
+    void assistant.disconnect();
+  }, [assistant]);
+
+  const handleToggleClapWake = useCallback(() => {
+    const detector = clapDetectorRef.current;
+    if (!detector) return;
+    if (detector.getSnapshot().enabled) {
+      detector.disable();
+    } else {
+      void detector.enable();
+    }
+  }, []);
+
+  const handleSelectCommandAgent = useCallback(
+    (id: AgentId) => {
+      if (id === 'myra') {
+        if (agentSnapRef.current.activeAgent !== 'myra') {
+          void assistant
+            .getAgentOrchestrator()
+            .return_to_myra({ speak: true, immediateSwitch: true });
+        } else {
+          setMyraWorkspaceOpen(false);
+          setActiveNav('overview');
+        }
+        return;
+      }
+      void assistant.getAgentOrchestrator().call_agent(id, {
+        isUserInitiated: true,
+        speak: true,
+        immediateSwitch: true,
+      });
+    },
+    [assistant]
+  );
+
+  const handleCommandNav = useCallback(
+    (key: CommandNavKey) => {
+      setActiveNav(key);
+      if (key === 'overview') {
+        assistant.setStageMode('avatar');
+        setBrowserModalOpen(false);
+        setVsCodeModalOpen(false);
+        setMemoryModalOpen(false);
+        setSettingsMenuOpen(false);
+        setMyraWorkspaceOpen(false);
+        setConversationOpen(false);
+      } else if (key === 'browser') {
+        setBrowserModalOpen(true);
+      } else if (key === 'studio3d') {
+        assistant.setStageMode('3d_studio');
+      } else if (key === 'coding') {
+        setVsCodeModalOpen(true);
+      } else if (key === 'camera') {
+        void assistant.toggleCamera();
+      } else if (key === 'memory') {
+        setMemoryModalOpen(true);
+      } else if (key === 'files') {
+        setMyraWorkspaceOpen(true);
+      } else if (key === 'settings') {
+        setSettingsMenuOpen(true);
+      }
+    },
+    [assistant]
+  );
+
+  const handleSendCommandText = useCallback(
+    (text: string) => {
+      void assistant.sendTextMessage(text);
+    },
+    [assistant]
+  );
+
+  const handleToggleCommandMic = useCallback(() => {
+    if (snapshotRef.current.state === 'idle') {
+      void assistant.connect();
+    } else {
+      assistant.toggleMute();
+    }
+  }, [assistant]);
+
+  const handleChangeCommandMode = useCallback((mode: 'voice' | 'chat') => {
+    setCommandMode(mode);
+    if (mode === 'chat') {
+      setConversationOpen(true);
+    } else {
+      setConversationOpen(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const detector = new ClapDetector({
+      isSuppressed: () =>
+        snapshotRef.current.state === 'speaking' ||
+        agentSnapRef.current.speakingAgent !== null,
+      onStateChange: (next) => setClapSnap(next),
+      onDoubleClap: () => {
+        if (isSleepingRef.current || snapshotRef.current.state === 'idle') {
+          void triggerWakeMyra();
+        } else {
+          triggerSleepMyra();
+        }
+      },
+    });
+    detector.setDoubleClapWindow(180, 700);
+    detector.setSensitivity('balanced');
+    clapDetectorRef.current = detector;
+    return () => {
+      if (wakePulseTimerRef.current !== null) {
+        window.clearTimeout(wakePulseTimerRef.current);
+        wakePulseTimerRef.current = null;
+      }
+      detector.destroy();
+      clapDetectorRef.current = null;
+    };
+  }, [triggerWakeMyra, triggerSleepMyra]);
+  const [memoryCount, setMemoryCount] = useState<number>(
+    () => memoryService.getMemories().length
+  );
+  const [rgbSettings, setRgbSettings] = useState<RgbLightingSettings>(() =>
+    loadRgbLightingSettings()
+  );
+  const updateRgbSettings = useCallback(
+    (partial: Partial<RgbLightingSettings>) => {
+      setRgbSettings((prev) => {
+        const next = { ...prev, ...partial };
+        saveRgbLightingSettings(next);
+        return next;
+      });
+    },
+    []
+  );
+  const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
+  const [whatsappSnapshot, setWhatsappSnapshot] =
+    useState<PersonalWhatsAppSnapshot>({
+      phase: 'disconnected',
+      qrDataUrl: null,
+      profileName: null,
+      phoneFormatted: null,
+      lastError: null,
+      autoReplyEnabled: true,
+      chats: [],
+    });
   const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
+  const [phoneActionBusy, setPhoneActionBusy] = useState(false);
+  const [phoneActionError, setPhoneActionError] = useState<string | null>(null);
+  const [phoneEndedDismissed, setPhoneEndedDismissed] = useState(false);
+  const [phoneSnapshot, setPhoneSnapshot] = useState<PhoneCallSnapshot>({
+    configured: false,
+    missingConfigKeys: [],
+    hasGeminiKey: true,
+    hasElevenLabsKey: false,
+    hasWebhookSecret: false,
+    voiceId: 'sTuFDs5r9KT8f6JSiJbq',
+    subdomain: 'api.in.exotel.com',
+    virtualNumberMasked: null,
+    verifiedNumberMasked: null,
+    phase: 'idle',
+    direction: null,
+    callSid: null,
+    streamSid: null,
+    startedAt: null,
+    connectedAt: null,
+    endedAt: null,
+    endReason: null,
+    lastError: null,
+    transcript: [],
+  });
   const [hudHidden, setHudHidden] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  const [vsCodeRemixPrompt, setVsCodeRemixPrompt] = useState<string | null>(
+    null
+  );
+  const [remixCycleIndex, setRemixCycleIndex] = useState(0);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('portrait');
   const [resetCameraTrigger, setResetCameraTrigger] = useState(0);
   const [zoomRequest, setZoomRequest] = useState<CameraZoomRequest | null>(null);
-
-  const [customModelUrl, setCustomModelUrl] = useState<string | null>(null);
-  const [customModelName, setCustomModelName] = useState<string | null>(null);
-  const [customModelError, setCustomModelError] = useState<string | null>(null);
+  const [turnRequest, setTurnRequest] = useState<CharacterTurnRequest | null>(null);
+  const [characterYawDeg, setCharacterYawDeg] = useState(0);
+  const [characterAutoSpin, setCharacterAutoSpin] = useState(false);
 
   const [copiedAgentCmd, setCopiedAgentCmd] = useState(false);
   const [showWindowsGuide, setShowWindowsGuide] = useState(true);
@@ -176,6 +512,38 @@ export function AssistantUI() {
   const [pendingConfirm, setPendingConfirm] =
     useState<PendingLaptopAction | null>(null);
 
+  // Laptop Full Access v4.0 Interactive Panels
+  const [remoteScreenDataUrl, setRemoteScreenDataUrl] = useState<string | null>(null);
+  const [remoteScreenLive, setRemoteScreenLive] = useState(false);
+  const [remoteScreenBusy, setRemoteScreenBusy] = useState(false);
+  const [remoteScreenError, setRemoteScreenError] = useState<string | null>(null);
+  const [floatingScreenExpanded, setFloatingScreenExpanded] = useState(false);
+  const [laptopFilesPath, setLaptopFilesPath] = useState<string>('');
+  const [laptopFilesParent, setLaptopFilesParent] = useState<string | null>(null);
+  const [laptopFiles, setLaptopFiles] = useState<
+    Array<{ name: string; path: string; isDir: boolean; sizeBytes: number }>
+  >([]);
+  const [laptopFilesBusy, setLaptopFilesBusy] = useState(false);
+  const [laptopFilesError, setLaptopFilesError] = useState<string | null>(null);
+  const [laptopFilePreview, setLaptopFilePreview] = useState<{
+    path: string;
+    content: string;
+    truncated?: boolean;
+  } | null>(null);
+  const [laptopProcesses, setLaptopProcesses] = useState<
+    Array<{ pid: number; name: string; title: string }>
+  >([]);
+  const [laptopProcessesBusy, setLaptopProcessesBusy] = useState(false);
+  const [laptopProcessesError, setLaptopProcessesError] = useState<string | null>(null);
+  const [shellCmdInput, setShellCmdInput] = useState('whoami');
+  const [shellOutput, setShellOutput] = useState<{
+    stdout: string;
+    stderr: string;
+    exitCode: number;
+  } | null>(null);
+  const [shellBusy, setShellBusy] = useState(false);
+  const [shellError, setShellError] = useState<string | null>(null);
+
   const pendingWaDraftRef = useRef<{
     targetLabel: string;
     message: string;
@@ -183,40 +551,400 @@ export function AssistantUI() {
     autoSend: boolean;
   } | null>(null);
   const lastSeenCardIdRef = useRef<string | null>(null);
+  const lastBrowserReqIdRef = useRef<number>(0);
+  const lastVsCodeReqIdRef = useRef<number>(0);
+  const lastMapsReqIdRef = useRef<number>(0);
   const youtubeIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const floatingScreenPreviewRef = useRef<HTMLVideoElement | null>(null);
   const panelScreenPreviewRef = useRef<HTMLVideoElement | null>(null);
   const floatingCameraPreviewRef = useRef<HTMLVideoElement | null>(null);
+  const floatingCameraCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const panelCameraPreviewRef = useRef<HTMLVideoElement | null>(null);
   const eqBarRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const voiceOrbRingRef = useRef<HTMLDivElement | null>(null);
+  const voiceOrbCoreRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const unsubscribe = assistant.subscribe(setSnapshot);
+    const unsubMem = memoryService.subscribe((memSnap) => {
+      setMemoryCount(memSnap.memories.length);
+    });
+    const unsubAgents = assistant
+      .getAgentOrchestrator()
+      .subscribe(setAgentSnap);
     return () => {
       unsubscribe();
+      unsubMem();
+      unsubAgents();
       void assistant.destroy();
     };
   }, [assistant]);
 
-  // Revoke any object URL on unmount
+  const refreshPhoneStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/phone/status');
+      if (!res.ok) return;
+      const data = await safeParseJsonBody<PhoneCallSnapshot & { ok?: boolean }>(res);
+      if (!data) return;
+      setPhoneSnapshot((prev) => ({
+        ...prev,
+        ...data,
+        endpoints: data.endpoints ?? prev.endpoints,
+      }));
+    } catch {
+      // Ignore transient offline status fetch error
+    }
+  }, []);
+
   useEffect(() => {
+    let active = true;
+    let reconnectTimer: number | null = null;
+    let ws: WebSocket | null = null;
+
+    void refreshPhoneStatus();
+
+    const connectPhoneEvents = () => {
+      if (!active) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${window.location.host}/ws/phone-events`);
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(String(event.data)) as {
+            type?: string;
+            snapshot?: PhoneCallSnapshot;
+          };
+          if (msg.type === 'phoneStatus' && msg.snapshot) {
+            const incoming = msg.snapshot;
+            if (incoming.phase !== 'ended') {
+              setPhoneEndedDismissed(false);
+            }
+            setPhoneSnapshot((prev) => ({
+              ...incoming,
+              endpoints: prev.endpoints ?? incoming.endpoints,
+            }));
+          }
+        } catch {
+          // Ignore malformed WS message
+        }
+      };
+      ws.onclose = () => {
+        if (!active) return;
+        reconnectTimer = window.setTimeout(connectPhoneEvents, 4000);
+      };
+    };
+
+    connectPhoneEvents();
+
     return () => {
-      if (customModelUrl) {
-        URL.revokeObjectURL(customModelUrl);
+      active = false;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      if (ws) {
+        ws.onclose = null;
+        ws.close();
       }
     };
-  }, [customModelUrl]);
+  }, [refreshPhoneStatus]);
 
-  // Drive live animated listening / speaking equalizer bars without CSS blur
+  const refreshWhatsappStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/whatsapp/status');
+      if (!res.ok) return;
+      const data = await safeParseJsonBody<PersonalWhatsAppSnapshot & { ok?: boolean }>(res);
+      if (data) {
+        setWhatsappSnapshot(data);
+      }
+    } catch {
+      // Ignore offline fetch error
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let reconnectTimer: number | null = null;
+    let ws: WebSocket | null = null;
+
+    void refreshWhatsappStatus();
+
+    const connectWhatsAppEvents = () => {
+      if (!active) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${window.location.host}/ws/whatsapp-events`);
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(String(event.data)) as {
+            type?: string;
+            snapshot?: PersonalWhatsAppSnapshot;
+            event?: IncomingWhatsAppEvent;
+          };
+          if (msg.type === 'whatsappState' && msg.snapshot) {
+            setWhatsappSnapshot(msg.snapshot);
+          } else if (msg.type === 'whatsappIncomingResolved' && msg.event) {
+            assistant.handleIncomingWhatsAppEvent(msg.event);
+          }
+        } catch {
+          // Ignore malformed event
+        }
+      };
+      ws.onclose = () => {
+        if (!active) return;
+        reconnectTimer = window.setTimeout(connectWhatsAppEvents, 4000);
+      };
+    };
+
+    connectWhatsAppEvents();
+
+    return () => {
+      active = false;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (ws) {
+        ws.onclose = null;
+        ws.close();
+      }
+    };
+  }, [refreshWhatsappStatus]);
+
+  useEffect(() => {
+    const req = snapshot.browserOpenRequest;
+    if (!req || req.id === lastBrowserReqIdRef.current) return;
+    lastBrowserReqIdRef.current = req.id;
+    if (req.url) setBrowserRequestedUrl(req.url);
+    setBrowserModalOpen(true);
+  }, [snapshot.browserOpenRequest]);
+
+  useEffect(() => {
+    const req = snapshot.vsCodeOpenRequest;
+    if (!req || req.id === lastVsCodeReqIdRef.current) return;
+    lastVsCodeReqIdRef.current = req.id;
+    setVsCodeModalOpen(true);
+  }, [snapshot.vsCodeOpenRequest]);
+
+  useEffect(() => {
+    const req = snapshot.mapsOpenRequest;
+    if (!req || req.id === lastMapsReqIdRef.current) return;
+    lastMapsReqIdRef.current = req.id;
+    setMapsModalOpen(true);
+  }, [snapshot.mapsOpenRequest]);
+
+  useEffect(() => {
+    assistant.setGoogleMapsOpen(mapsModalOpen);
+  }, [assistant, mapsModalOpen]);
+
+  const captureRemoteScreen = useCallback(async () => {
+    setRemoteScreenBusy(true);
+    setRemoteScreenError(null);
+    const res = await assistant.executeLaptopBridgeDirect('capture_screen', {});
+    setRemoteScreenBusy(false);
+    if (!res.ok || !res.data?.imageDataUrl) {
+      setRemoteScreenError(
+        res.error || 'Download Agent v5.0 (.mjs) to enable live laptop screen view.'
+      );
+      setRemoteScreenLive(false);
+      assistant.setRemoteScreenFrame(null);
+      return;
+    }
+    const dataUrl = String(res.data.imageDataUrl);
+    setRemoteScreenDataUrl(dataUrl);
+    assistant.setRemoteScreenFrame(dataUrl);
+  }, [assistant]);
+
+  useEffect(() => {
+    if (!remoteScreenLive) {
+      assistant.setRemoteScreenFrame(null);
+      return;
+    }
+    let active = true;
+    const id = window.setInterval(() => {
+      if (active) void captureRemoteScreen();
+    }, 1800);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [assistant, remoteScreenLive, captureRemoteScreen]);
+
+  const handleRemoteScreenClick = async (
+    e: React.MouseEvent<HTMLImageElement>,
+    button: 'left' | 'right'
+  ) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const xPct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const yPct = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    const res = await assistant.executeLaptopBridgeDirect('mouse_move_click', {
+      xPct,
+      yPct,
+      button,
+    });
+    if (!res.ok) {
+      setRemoteScreenError(res.error || 'Remote click failed.');
+    } else {
+      window.setTimeout(() => void captureRemoteScreen(), 350);
+    }
+  };
+
+  const loadLaptopFiles = async (dirPath: string) => {
+    setLaptopFilesBusy(true);
+    setLaptopFilesError(null);
+    const action = dirPath === 'drives' ? 'list_drives' : 'list_files';
+    const res = await assistant.executeLaptopBridgeDirect(action, { dirPath });
+    setLaptopFilesBusy(false);
+    if (!res.ok || !res.data) {
+      setLaptopFilesError(
+        res.error || 'Download Agent v5.0 (.mjs) to browse laptop drives & files.'
+      );
+      return;
+    }
+    setLaptopFilesPath(String(res.data.currentPath ?? dirPath));
+    setLaptopFilesParent(
+      typeof res.data.parentPath === 'string' ? res.data.parentPath : null
+    );
+    setLaptopFiles(
+      Array.isArray(res.data.entries)
+        ? (res.data.entries as Array<{
+            name: string;
+            path: string;
+            isDir: boolean;
+            sizeBytes: number;
+          }>)
+        : []
+    );
+  };
+
+  const handleOpenLaptopPath = async (targetPath: string) => {
+    const res = await assistant.executeLaptopBridgeDirect('open_path', { targetPath });
+    if (!res.ok) {
+      setLaptopFilesError(res.error || 'Could not open file.');
+    }
+  };
+
+  const handleReadLaptopFile = async (filePath: string) => {
+    setLaptopFilesBusy(true);
+    setLaptopFilesError(null);
+    const res = await assistant.executeLaptopBridgeDirect('read_file', { filePath });
+    setLaptopFilesBusy(false);
+    if (!res.ok || !res.data) {
+      setLaptopFilesError(
+        res.error || 'Could not read file preview (try Open instead).'
+      );
+      return;
+    }
+    setLaptopFilePreview({
+      path: String(res.data.filePath ?? filePath),
+      content: String(res.data.content ?? ''),
+      truncated: Boolean(res.data.truncated),
+    });
+  };
+
+  const loadLaptopProcesses = async () => {
+    setLaptopProcessesBusy(true);
+    setLaptopProcessesError(null);
+    const res = await assistant.executeLaptopBridgeDirect('list_processes', {});
+    setLaptopProcessesBusy(false);
+    if (!res.ok || !res.data) {
+      setLaptopProcessesError(
+        res.error || 'Download Agent v5.0 (.mjs) to inspect open windows.'
+      );
+      return;
+    }
+    setLaptopProcesses(
+      Array.isArray(res.data.processes)
+        ? (res.data.processes as Array<{ pid: number; name: string; title: string }>)
+        : []
+    );
+  };
+
+  const handleKillLaptopProcess = async (pid: number, name: string) => {
+    const ok = await assistant.runConfirmedLaptopAction('kill_process', { pid, name });
+    if (ok) {
+      window.setTimeout(() => void loadLaptopProcesses(), 450);
+    }
+  };
+
+  const handleRunLaptopShell = async () => {
+    const cmd = shellCmdInput.trim();
+    if (!cmd) return;
+    setShellBusy(true);
+    setShellError(null);
+    const res = await assistant.executeLaptopBridgeDirect('run_shell', { command: cmd });
+    setShellBusy(false);
+    if (!res.ok || !res.data) {
+      setShellError(
+        res.error || 'Command failed — ensure Laptop Agent v5.0 is running.'
+      );
+      return;
+    }
+    setShellOutput({
+      stdout: String(res.data.stdout ?? ''),
+      stderr: String(res.data.stderr ?? ''),
+      exitCode: Number(res.data.exitCode ?? 0),
+    });
+  };
+
+  const handleCallMeConfirmed = useCallback(async (): Promise<boolean> => {
+    setPhoneActionBusy(true);
+    setPhoneActionError(null);
+    setPhoneEndedDismissed(false);
+    try {
+      const res = await fetch('/api/phone/call-me', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ explicitConfirm: true }),
+      });
+      const data = await parseJsonResponse<
+        PhoneCallSnapshot & { ok?: boolean; error?: string }
+      >(res, 'Phone Call');
+      setPhoneSnapshot((prev) => ({
+        ...prev,
+        ...data,
+        endpoints: data.endpoints ?? prev.endpoints,
+      }));
+      if (data.ok === false) {
+        setPhoneActionError(data.error || 'Could not initiate phone call.');
+        return false;
+      }
+      return true;
+    } catch (err) {
+      setPhoneActionError(normalizeNetworkError(err, 'Phone Call'));
+      return false;
+    } finally {
+      setPhoneActionBusy(false);
+    }
+  }, []);
+
+  const handlePhoneHangup = useCallback(async (): Promise<void> => {
+    setPhoneActionBusy(true);
+    try {
+      const res = await fetch('/api/phone/hangup', { method: 'POST' });
+      const data = await parseJsonResponse<PhoneCallSnapshot & { ok?: boolean }>(
+        res,
+        'Phone Hangup'
+      );
+      setPhoneSnapshot((prev) => ({
+        ...prev,
+        ...data,
+        endpoints: data.endpoints ?? prev.endpoints,
+      }));
+    } catch (err) {
+      setPhoneActionError(normalizeNetworkError(err, 'Phone Hangup'));
+    } finally {
+      setPhoneActionBusy(false);
+    }
+  }, []);
+
+  // Drive live animated listening / speaking equalizer bars + glowing circular voice visualizer
   useEffect(() => {
     let rafId = 0;
     const weights = [0.55, 0.9, 1.0, 0.85, 0.6];
     const updateEq = () => {
-      const frame = assistant.getLipSyncFrame();
-      const level = frame.isSpeaking
-        ? Math.max(0.25, frame.outputEnergy)
-        : frame.state === 'listening'
-          ? Math.max(0.18, frame.inputEnergy * 1.45)
-          : 0.12;
+      const metrics = assistant.getVisualizerMetrics();
+      const level =
+        metrics.state === 'speaking'
+          ? Math.max(0.22, metrics.outputEnergy)
+          : metrics.state === 'listening'
+            ? Math.max(0.18, metrics.inputEnergy * 1.45)
+            : 0.12;
       const t = performance.now() / 160;
       for (let i = 0; i < 5; i++) {
         const bar = eqBarRefs.current[i];
@@ -225,6 +953,23 @@ export function AssistantUI() {
         const h = Math.round(4 + level * weights[i] * wave * 14);
         bar.style.height = `${h}px`;
       }
+
+      const ringEl = voiceOrbRingRef.current;
+      const coreEl = voiceOrbCoreRef.current;
+      if (ringEl && coreEl) {
+        const clamped = Math.min(1, Math.max(0, level));
+        const breathe = 0.5 + 0.5 * Math.sin(performance.now() / 420);
+        const ringScale = 1 + clamped * 0.28 + breathe * 0.04;
+        const glowBlur = Math.round(14 + clamped * 26);
+        const glowAlpha = (0.34 + clamped * 0.5).toFixed(2);
+        ringEl.style.transform = `scale(${ringScale.toFixed(3)})`;
+        ringEl.style.boxShadow =
+          metrics.state === 'speaking'
+            ? `0 0 ${glowBlur}px rgba(168, 85, 247, ${glowAlpha}), 0 0 ${Math.round(glowBlur * 1.35)}px rgba(34, 211, 238, 0.35)`
+            : `0 0 ${glowBlur}px rgba(139, 92, 246, ${glowAlpha})`;
+        coreEl.style.transform = `scale(${(0.92 + clamped * 0.16).toFixed(3)})`;
+      }
+
       rafId = window.requestAnimationFrame(updateEq);
     };
     rafId = window.requestAnimationFrame(updateEq);
@@ -236,15 +981,25 @@ export function AssistantUI() {
       snapshot.screenShareStatus === 'active'
         ? assistant.getScreenStream()
         : null;
-    const videoEl = panelScreenPreviewRef.current;
-    if (!videoEl) return;
-    if (videoEl.srcObject !== stream) {
-      videoEl.srcObject = stream;
+    for (const videoEl of [
+      floatingScreenPreviewRef.current,
+      panelScreenPreviewRef.current,
+    ]) {
+      if (!videoEl) continue;
+      if (videoEl.srcObject !== stream) {
+        videoEl.srcObject = stream;
+      }
+      if (stream) {
+        void videoEl.play().catch(() => {});
+      }
     }
-    if (stream) {
-      void videoEl.play().catch(() => {});
-    }
-  }, [assistant, snapshot.screenShareStatus, actionsPanelOpen]);
+  }, [
+    assistant,
+    snapshot.screenShareStatus,
+    actionsPanelOpen,
+    hudHidden,
+    floatingScreenExpanded,
+  ]);
 
   useEffect(() => {
     const stream =
@@ -268,6 +1023,67 @@ export function AssistantUI() {
     snapshot.cameraStatus,
     snapshot.cameraFacingMode,
     actionsPanelOpen,
+    hudHidden,
+  ]);
+
+  useEffect(() => {
+    if (
+      snapshot.cameraStatus !== 'active' ||
+      !snapshot.dualControl.gestureControlEnabled ||
+      hudHidden
+    ) {
+      const c = floatingCameraCanvasRef.current;
+      if (c) {
+        c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+      }
+      return;
+    }
+    const mirrored = snapshot.cameraFacingMode === 'user';
+    return assistant.subscribeDualHands((frame) => {
+      const canvas = floatingCameraCanvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (!frame.hands.length) return;
+
+      const mapX = (x: number) => (mirrored ? (1 - x) * w : x * w);
+      const mapY = (y: number) => y * h;
+      const strokeColors = ['rgba(34, 211, 238, 0.92)', 'rgba(192, 132, 252, 0.92)'];
+      const tipColors = ['#34d399', '#e879f9'];
+
+      for (let hIdx = 0; hIdx < frame.hands.length; hIdx++) {
+        const landmarks = frame.hands[hIdx].landmarks;
+        if (!landmarks || landmarks.length < 21) continue;
+
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = strokeColors[hIdx % strokeColors.length];
+        ctx.beginPath();
+        for (const [aIdx, bIdx] of HAND_CONNECTIONS) {
+          const a = landmarks[aIdx];
+          const b = landmarks[bIdx];
+          if (!a || !b) continue;
+          ctx.moveTo(mapX(a.x), mapY(a.y));
+          ctx.lineTo(mapX(b.x), mapY(b.y));
+        }
+        ctx.stroke();
+
+        for (let i = 0; i < landmarks.length; i++) {
+          const pt = landmarks[i];
+          ctx.beginPath();
+          ctx.arc(mapX(pt.x), mapY(pt.y), 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = tipColors[hIdx % tipColors.length];
+          ctx.fill();
+        }
+      }
+    });
+  }, [
+    assistant,
+    snapshot.cameraStatus,
+    snapshot.cameraFacingMode,
+    snapshot.dualControl.gestureControlEnabled,
     hudHidden,
   ]);
 
@@ -307,44 +1123,55 @@ export function AssistantUI() {
     [assistant]
   );
 
-  const handleSelectCustomModel = (file: File) => {
-    if (customModelUrl) {
-      URL.revokeObjectURL(customModelUrl);
-    }
-    setCustomModelError(null);
-    const nextUrl = URL.createObjectURL(file);
-    setCustomModelUrl(nextUrl);
-    setCustomModelName(file.name);
-  };
-
-  const handleClearCustomModel = () => {
-    if (customModelUrl) {
-      URL.revokeObjectURL(customModelUrl);
-    }
-    setCustomModelUrl(null);
-    setCustomModelName(null);
-    setCustomModelError(null);
-  };
+  const getRgbAudioPulse = useCallback(() => {
+    const f = assistant.getLipSyncFrame();
+    return f.isSpeaking ? f.outputEnergy : f.inputEnergy;
+  }, [assistant]);
 
   const accentTextClass = MOOD_ACCENTS[snapshot.ambientMood] ?? 'text-cyan-300';
   const stateMeta = getStateMeta(
     snapshot.state,
     snapshot.isMuted,
     snapshot.isThinking,
-    snapshot.silenceRequested
+    snapshot.silenceRequested,
+    false,
+    snapshot.awaitingMyraFirstTurn
   );
   const isLive =
     snapshot.state === 'listening' ||
     (snapshot.state === 'speaking' && snapshot.connectionStatus === 'connected');
   const isSpeakingNow = snapshot.state === 'speaking';
+  const liveScreenActive =
+    snapshot.screenShareStatus === 'active' ||
+    (remoteScreenLive && Boolean(remoteScreenDataUrl));
   const isTransitioning =
     snapshot.state === 'connecting' || snapshot.state === 'disconnecting';
   const anyDrawerOpen =
-    conversationOpen || settingsMenuOpen || actionsPanelOpen || voicePanelOpen;
+    conversationOpen ||
+    settingsMenuOpen ||
+    actionsPanelOpen ||
+    voicePanelOpen ||
+    phonePanelOpen ||
+    dualControlPanelOpen ||
+    browserModalOpen ||
+    mobileModalOpen ||
+    memoryModalOpen ||
+    vsCodeModalOpen ||
+    mapsModalOpen ||
+    whatsappModalOpen ||
+    agentCommOpen;
 
-  const handleCopyAgentCommand = async (
-    cmd = 'cd $env:USERPROFILE\\Downloads; node myra-laptop-agent.mjs'
-  ) => {
+  const commandCentreActive =
+    bootDone &&
+    !isSleeping &&
+    snapshot.stageMode === 'avatar' &&
+    agentSnap.activeAgent === 'myra' &&
+    !myraWorkspaceOpen &&
+    !anyDrawerOpen;
+
+  const laptopLinks = assistant.getLaptopDownloadLinks();
+
+  const handleCopyAgentCommand = async (cmd = laptopLinks.psCommand) => {
     try {
       await navigator.clipboard.writeText(cmd);
       setCopiedAgentCmd(true);
@@ -613,29 +1440,127 @@ export function AssistantUI() {
     }
   };
 
+  useEffect(() => {
+    if (!pendingConfirm) {
+      assistant.setPendingUiConfirmationHandlers({});
+      return;
+    }
+    assistant.setPendingUiConfirmationHandlers({
+      onConfirm: () => {
+        void handleConfirmAndRun();
+      },
+      onCancel: () => {
+        pendingWaDraftRef.current = null;
+        setPendingConfirm(null);
+      },
+    });
+    return () => {
+      assistant.setPendingUiConfirmationHandlers({});
+    };
+  }, [assistant, pendingConfirm]);
+
   return (
     <div className="relative flex h-[100dvh] w-full flex-col justify-between overflow-hidden bg-[#050711] text-slate-100 select-none">
-      {/* Full-Screen 3D WebGL Virtual Human Stage */}
-      <AssistantScene
-        graphicsQuality={snapshot.personalitySettings.graphicsQuality}
-        ambientMood={snapshot.ambientMood}
-        cameraPreset={cameraPreset}
-        resetCameraTrigger={resetCameraTrigger}
-        zoomRequest={zoomRequest}
-        drawerOffsetActive={anyDrawerOpen}
-        customModelUrl={customModelUrl}
-        telemetry={snapshot.sceneTelemetry}
-        onCustomModelError={(msg) => {
-          setCustomModelError(msg);
-          setCustomModelUrl(null);
-          setCustomModelName(null);
-        }}
-        getLipSyncFrame={getLipSyncFrame}
+      {/* Stage Switcher: Hand-Controlled 3D Studio OR Original 1D MYRA Companion */}
+      {snapshot.stageMode === '3d_studio' ? (
+        <ThreeDAnimationStage
+          modelPreset={snapshot.threeDModel}
+          exploded={snapshot.threeDExploded}
+          autoRotate={snapshot.threeDAutoRotate}
+          ambientMood={snapshot.ambientMood}
+          gestureEnabled={snapshot.dualControl.gestureControlEnabled}
+          cameraActive={snapshot.cameraStatus === 'active'}
+          cameraStatus={snapshot.cameraStatus}
+          sidebarCollapsed={sidebarCollapsed}
+          subscribeDualHands={(cb) => assistant.subscribeDualHands(cb)}
+          onSelectModel={(model) => assistant.setThreeDModel(model)}
+          onToggleExploded={() =>
+            assistant.setThreeDExploded(!snapshot.threeDExploded)
+          }
+          onSetExploded={(exp) => assistant.setThreeDExploded(exp)}
+          onToggleAutoRotate={() =>
+            assistant.setThreeDAutoRotate(!snapshot.threeDAutoRotate)
+          }
+          onToggleHandControl={() =>
+            void assistant.setGestureControlEnabled(
+              !snapshot.dualControl.gestureControlEnabled
+            )
+          }
+          onToggleCamera={() => void assistant.toggleCamera()}
+          onBackToAvatar={() => assistant.setStageMode('avatar')}
+          onGestureStateChange={(state) =>
+            assistant.setParticleGestureState(state)
+          }
+          onParticleVoiceEvent={(evt) =>
+            assistant.speakParticleFeedback(evt)
+          }
+        />
+      ) : (
+        <Avatar1DStage
+          cameraPreset={cameraPreset}
+          ambientMood={snapshot.ambientMood}
+          resetCameraTrigger={resetCameraTrigger}
+          zoomRequest={zoomRequest}
+          turnRequest={turnRequest}
+          drawerOffsetActive={anyDrawerOpen}
+          getLipSyncFrame={getLipSyncFrame}
+          eyesClosed={isSleeping}
+          onYawChange={(yawDeg, autoSpin) => {
+            setCharacterYawDeg(yawDeg);
+            setCharacterAutoSpin(autoSpin);
+          }}
+        />
+      )}
+
+      {/* Futuristic holographic rings, drifting particles & live waveform framing MYRA's exact Avatar1DStage */}
+      <MyraHoloStageOverlay
+        assistant={assistant}
+        state={snapshot.state}
+        isMuted={snapshot.isMuted}
+        isSleeping={isSleeping}
+        isWaking={isWakingPulse}
+        visible={
+          snapshot.stageMode === 'avatar' &&
+          agentSnap.activeAgent === 'myra' &&
+          centerView === 'avatar'
+        }
       />
 
-      {/* Top HUD */}
-      <header className="pointer-events-none relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 pt-3 sm:px-8 sm:pt-5">
-        <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/10 bg-[#080b16]/92 px-3.5 py-2 shadow-lg">
+      {/* Deep navy Command Centre atmosphere backdrop when viewing the 3D AI Brain/Orb */}
+      {bootDone &&
+        !isSleeping &&
+        centerView === 'orb' &&
+        snapshot.stageMode === 'avatar' &&
+        agentSnap.activeAgent === 'myra' &&
+        !myraWorkspaceOpen &&
+        !anyDrawerOpen && (
+          <div
+            className="pointer-events-none fixed inset-0 z-[24] bg-[#020612]/94"
+            style={{
+              backgroundImage:
+                'radial-gradient(circle at 50% 45%, rgba(14, 165, 233, 0.16) 0%, rgba(2, 6, 23, 0.92) 52%, #020510 100%), linear-gradient(rgba(56, 189, 248, 0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(56, 189, 248, 0.045) 1px, transparent 1px)',
+              backgroundSize: '100% 100%, 44px 44px, 44px 44px',
+            }}
+            aria-hidden="true"
+          />
+        )}
+
+      {/* GPU-composited RGB LED Ambient Lighting around all 4 edges when Live Screen is active */}
+      <LiveScreenRgbGlow
+        active={liveScreenActive}
+        settings={rgbSettings}
+        assistantState={snapshot.state}
+        isThinking={snapshot.isThinking}
+        getAudioPulse={getRgbAudioPulse}
+      />
+
+      {/* Top HUD (hidden while Command Centre shell is active to avoid duplicate bars) */}
+      <header
+        className={`pointer-events-none relative z-[25] mx-auto flex w-full max-w-6xl flex-wrap items-center justify-start gap-2 px-3 pt-2.5 sm:flex-nowrap sm:gap-2.5 sm:px-8 sm:pt-5 ${
+          sidebarCollapsed ? 'sm:pr-20' : 'sm:pr-[252px]'
+        } ${commandCentreActive ? 'hidden' : ''}`}
+      >
+        <div className="pointer-events-auto flex shrink-0 items-center gap-2.5 rounded-xl border border-white/10 bg-[#080b16]/92 px-3 py-1.5 shadow-lg sm:gap-3 sm:px-3.5 sm:py-2">
           {/* Animated Audio Listening / Speaking Indicator */}
           <div
             className="flex h-5 items-center gap-[3px]"
@@ -660,7 +1585,7 @@ export function AssistantUI() {
           </div>
 
           <div className="flex flex-col">
-            <span className="text-sm font-semibold tracking-tight text-white">
+            <span className="text-xs font-semibold tracking-tight text-white sm:text-sm">
               MYRA AI
             </span>
             <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
@@ -687,162 +1612,445 @@ export function AssistantUI() {
           </div>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
-          {/* 360° Camera View Preset & Zoom Switcher */}
-          {!hudHidden && (
-            <div
-              role="group"
-              aria-label="Camera views"
-              className="hidden items-center gap-0.5 rounded-xl border border-white/12 bg-[#080b16]/92 p-1 shadow-lg md:flex"
-            >
-              {CAMERA_LABELS.map((cam) => {
-                const selected = cameraPreset === cam.id;
-                return (
-                  <button
-                    key={cam.id}
-                    type="button"
-                    onClick={() => {
-                      setCameraPreset(cam.id);
-                      setResetCameraTrigger((n) => n + 1);
-                    }}
-                    className={`min-h-[32px] rounded-lg px-2 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                      selected
-                        ? 'bg-cyan-500/20 text-cyan-200'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {cam.label}
-                  </button>
-                );
-              })}
-              <span className="mx-0.5 h-4 w-px bg-white/12" aria-hidden="true" />
-              <button
-                type="button"
-                aria-label="Zoom in camera"
-                onClick={() =>
-                  setZoomRequest((prev) => ({
-                    id: (prev?.id ?? 0) + 1,
-                    dir: 'in',
-                  }))
-                }
-                className="flex min-h-[32px] min-w-[30px] items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Zoom out camera"
-                onClick={() =>
-                  setZoomRequest((prev) => ({
-                    id: (prev?.id ?? 0) + 1,
-                    dir: 'out',
-                  }))
-                }
-                className="flex min-h-[32px] min-w-[30px] items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
-          {!hudHidden && (
-            <>
-              <button
-                type="button"
-                onClick={() => void assistant.toggleCamera()}
-                disabled={snapshot.cameraStatus === 'starting'}
-                aria-label={
-                  snapshot.cameraStatus === 'active'
-                    ? 'Stop live camera'
-                    : 'Connect live camera'
-                }
-                aria-pressed={snapshot.cameraStatus === 'active'}
-                className={`flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border transition-colors disabled:opacity-60 ${
-                  snapshot.cameraStatus === 'active'
-                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                    : 'border-white/12 bg-[#080b16]/92 text-slate-300 hover:border-white/25 hover:text-white'
-                }`}
-              >
-                {snapshot.cameraStatus === 'starting' ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-cyan-300" />
-                ) : snapshot.cameraStatus === 'active' ? (
-                  <Video className="h-4 w-4" />
-                ) : (
-                  <VideoOff className="h-4 w-4" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void assistant.toggleScreenShare()}
-                aria-label={
-                  snapshot.screenShareStatus === 'active'
-                    ? 'Stop live screen share'
-                    : 'Share live screen'
-                }
-                aria-pressed={snapshot.screenShareStatus === 'active'}
-                className={`flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border transition-colors ${
-                  snapshot.screenShareStatus === 'active'
-                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                    : 'border-white/12 bg-[#080b16]/92 text-slate-300 hover:border-white/25 hover:text-white'
-                }`}
-              >
-                {snapshot.screenShareStatus === 'active' ? (
-                  <Monitor className="h-4 w-4" />
-                ) : (
-                  <MonitorOff className="h-4 w-4" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setConversationOpen(false);
-                  setSettingsMenuOpen(false);
-                  setVolumePopoverOpen(false);
-                  setActionsPanelOpen((v) => !v);
-                }}
-                aria-label="Open laptop bridge and actions"
-                aria-expanded={actionsPanelOpen}
-                className="relative flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-white/12 bg-[#080b16]/92 text-slate-300 transition-colors hover:border-white/25 hover:text-white"
-              >
-                <Laptop className="h-4 w-4" />
-                <span
-                  aria-hidden="true"
-                  className={`absolute right-2 bottom-2 h-1.5 w-1.5 rounded-full ${
-                    snapshot.laptopBridgeStatus === 'connected'
-                      ? 'bg-emerald-400'
-                      : snapshot.laptopBridgeStatus === 'checking'
-                        ? 'bg-amber-400'
-                        : 'bg-slate-500'
+        {/* Keep right edge clear when sidebar is open */}
+        <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-white/10 bg-[#080b16]/90 p-1 shadow-lg backdrop-blur-md">
+          <div className="hidden items-center gap-1 md:flex" role="group" aria-label="AI Agents">
+            {AGENT_ORDER.map((id) => {
+              const def = AGENT_REGISTRY[id];
+              const isActive = agentSnap.activeAgent === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isActive) return;
+                    if (id === 'myra') {
+                      void assistant
+                        .getAgentOrchestrator()
+                        .return_to_myra({ speak: true, immediateSwitch: true });
+                    } else {
+                      void assistant
+                        .getAgentOrchestrator()
+                        .call_agent(id, {
+                          isUserInitiated: true,
+                          speak: true,
+                          immediateSwitch: true,
+                        });
+                    }
+                  }}
+                  className={`flex min-h-[30px] cursor-pointer touch-manipulation select-none items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+                    isActive
+                      ? 'bg-white/14 text-white'
+                      : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
                   }`}
-                />
-                {snapshot.actionCards.length > 0 && (
-                  <span className="font-mono-tabular absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-cyan-400 px-1 text-[10px] font-bold text-slate-950">
-                    {snapshot.actionCards.length}
-                  </span>
-                )}
-              </button>
-            </>
+                  title={`Switch to ${def.name} (${def.role})`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      agentSnap.speakingAgent === id ? 'animate-ping' : ''
+                    }`}
+                    style={{ backgroundColor: def.theme.accentHex }}
+                    aria-hidden="true"
+                  />
+                  <span>{def.name}</span>
+                </button>
+              );
+            })}
+          </div>
+          {agentSnap.activeAgent === 'myra' && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMyraWorkspaceOpen((v) => !v);
+              }}
+              aria-pressed={myraWorkspaceOpen}
+              className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
+                myraWorkspaceOpen
+                  ? 'bg-violet-500/30 text-violet-100'
+                  : 'text-violet-200 hover:bg-white/[0.08] hover:text-white'
+              }`}
+              title="Open MYRA Personal Workspace"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Workspace</span>
+            </button>
           )}
-
           <button
             type="button"
-            onClick={() => setHudHidden((v) => !v)}
-            aria-label={hudHidden ? 'Show controls HUD' : 'Hide controls HUD'}
-            className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-white/12 bg-[#080b16]/92 text-slate-300 transition-colors hover:border-white/25 hover:text-white"
+            onClick={() => setAgentCommOpen((v) => !v)}
+            className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+              agentCommOpen
+                ? 'bg-cyan-500/25 text-cyan-100'
+                : 'text-cyan-200 hover:bg-white/[0.08] hover:text-white'
+            }`}
+            title="Open Agent Communication Panel"
           >
-            {hudHidden ? (
-              <Eye className="h-4 w-4" />
-            ) : (
-              <EyeOff className="h-4 w-4" />
+            <Radio className="h-3.5 w-3.5" />
+            <span>Team</span>
+            {agentSnap.activeAgent !== 'myra' && (
+              <span
+                className="text-[10px] md:hidden"
+                style={{ color: AGENT_REGISTRY[agentSnap.activeAgent].theme.accentHex }}
+              >
+                {AGENT_REGISTRY[agentSnap.activeAgent].name}
+              </span>
             )}
           </button>
         </div>
       </header>
 
-      {/* Center Stage Overlay (Transient captions, timers, error alerts) */}
+      <RightControlSidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
+        hudHidden={hudHidden}
+        onToggleHudHidden={() => setHudHidden((v) => !v)}
+        suppressedByOverlay={
+          anyDrawerOpen ||
+          myraWorkspaceOpen ||
+          agentSnap.activeAgent !== 'myra' ||
+          commandCentreActive
+        }
+        stageMode={snapshot.stageMode}
+        cameraPreset={cameraPreset}
+        characterYawDeg={characterYawDeg}
+        characterAutoSpin={characterAutoSpin}
+        threeDAutoRotate={snapshot.threeDAutoRotate}
+        cameraStatus={snapshot.cameraStatus}
+        screenShareStatus={snapshot.screenShareStatus}
+        vsCodeOpen={vsCodeModalOpen}
+        vsCodeGenerating={snapshot.vsCodeGenerating}
+        mapsOpen={mapsModalOpen}
+        browserOpen={browserModalOpen}
+        whatsappOpen={whatsappModalOpen}
+        whatsappPhase={whatsappSnapshot.phase}
+        laptopPanelOpen={actionsPanelOpen}
+        laptopBridgeStatus={snapshot.laptopBridgeStatus}
+        actionCardsCount={snapshot.actionCards.length}
+        mobileModalOpen={mobileModalOpen}
+        memoryModalOpen={memoryModalOpen}
+        memoryCount={memoryCount}
+        phonePanelOpen={phonePanelOpen}
+        phonePhase={phoneSnapshot.phase}
+        phoneConfigured={phoneSnapshot.configured}
+        dualControlOpen={dualControlPanelOpen}
+        gestureControlEnabled={snapshot.dualControl.gestureControlEnabled}
+        voiceControlEnabled={snapshot.dualControl.voiceControlEnabled}
+        particleModeEnabled={snapshot.particleModeEnabled}
+        voicePanelOpen={voicePanelOpen}
+        settingsMenuOpen={settingsMenuOpen}
+        onSelectCameraPreset={(preset) => {
+          if (snapshot.stageMode === '3d_studio') {
+            assistant.setStageMode('avatar');
+          }
+          setCameraPreset(preset);
+          setResetCameraTrigger((n) => n + 1);
+        }}
+        onZoomIn={() => {
+          if (snapshot.stageMode === '3d_studio') {
+            assistant.setStageMode('avatar');
+          }
+          setZoomRequest((prev) => ({
+            id: (prev?.id ?? 0) + 1,
+            dir: 'in',
+          }));
+        }}
+        onZoomOut={() => {
+          if (snapshot.stageMode === '3d_studio') {
+            assistant.setStageMode('avatar');
+          }
+          setZoomRequest((prev) => ({
+            id: (prev?.id ?? 0) + 1,
+            dir: 'out',
+          }));
+        }}
+        onFaceFront={() => {
+          if (snapshot.stageMode === '3d_studio') {
+            assistant.setStageMode('avatar');
+          }
+          setTurnRequest((prev) => ({
+            id: (prev?.id ?? 0) + 1,
+            setDeg: 0,
+          }));
+        }}
+        onTurnLeft={() => {
+          if (snapshot.stageMode === '3d_studio') {
+            assistant.setStageMode('avatar');
+          }
+          setTurnRequest((prev) => ({
+            id: (prev?.id ?? 0) + 1,
+            deltaDeg: -45,
+          }));
+        }}
+        onTurnRight={() => {
+          if (snapshot.stageMode === '3d_studio') {
+            assistant.setStageMode('avatar');
+          }
+          setTurnRequest((prev) => ({
+            id: (prev?.id ?? 0) + 1,
+            deltaDeg: 45,
+          }));
+        }}
+        onToggle360Rotation={() => {
+          if (snapshot.stageMode === '3d_studio') {
+            assistant.setThreeDAutoRotate(!snapshot.threeDAutoRotate);
+          } else {
+            setTurnRequest((prev) => ({
+              id: (prev?.id ?? 0) + 1,
+              toggleSpin: true,
+            }));
+          }
+        }}
+        onToggleDualVision={() => {
+          if (
+            snapshot.cameraStatus === 'active' &&
+            snapshot.screenShareStatus === 'active'
+          ) {
+            assistant.stopCamera();
+            assistant.stopScreenShare();
+          } else {
+            void assistant.startDualVision();
+          }
+        }}
+        onToggleCamera={() => void assistant.toggleCamera()}
+        onToggleScreenShare={() => void assistant.toggleScreenShare()}
+        onToggle3DStudio={() => {
+          if (snapshot.stageMode === '3d_studio') {
+            assistant.setStageMode('avatar');
+          } else {
+            void assistant.enableThreeDWithHandControl();
+          }
+        }}
+        onToggleParticles={() => {
+          if (snapshot.stageMode === '3d_studio') {
+            assistant.setStageMode('avatar');
+          } else {
+            void assistant.enableThreeDWithHandControl();
+          }
+        }}
+        onOpenVsCode={() => {
+          setConversationOpen(false);
+          setSettingsMenuOpen(false);
+          setVoicePanelOpen(false);
+          setActionsPanelOpen(false);
+          setPhonePanelOpen(false);
+          setDualControlPanelOpen(false);
+          setBrowserModalOpen(false);
+          setWhatsappModalOpen(false);
+          setMobileModalOpen(false);
+          setMemoryModalOpen(false);
+          setMapsModalOpen(false);
+          setVolumePopoverOpen(false);
+          setVsCodeRemixPrompt(null);
+          setVsCodeModalOpen(true);
+        }}
+        onRemix={() => {
+          setConversationOpen(false);
+          setSettingsMenuOpen(false);
+          setVoicePanelOpen(false);
+          setActionsPanelOpen(false);
+          setPhonePanelOpen(false);
+          setDualControlPanelOpen(false);
+          setBrowserModalOpen(false);
+          setWhatsappModalOpen(false);
+          setMobileModalOpen(false);
+          setMemoryModalOpen(false);
+          setMapsModalOpen(false);
+          setVolumePopoverOpen(false);
+          const nextRemix = snapshot.vsCodeProject
+            ? `Remix "${snapshot.vsCodeProject.projectName}" (${snapshot.vsCodeProject.framework}) with a refreshed dark glassmorphism aesthetic, interactive motion accents, and responsive mobile polish.`
+            : REMIX_STARTER_PROMPTS[
+                remixCycleIndex % REMIX_STARTER_PROMPTS.length
+              ];
+          setRemixCycleIndex((n) => n + 1);
+          setVsCodeRemixPrompt(nextRemix);
+          setVsCodeModalOpen(true);
+        }}
+        onOpenDeviceConnect={() => {
+          setConversationOpen(false);
+          setSettingsMenuOpen(false);
+          setVoicePanelOpen(false);
+          setActionsPanelOpen(false);
+          setPhonePanelOpen(false);
+          setDualControlPanelOpen(false);
+          setBrowserModalOpen(false);
+          setWhatsappModalOpen(false);
+          setMemoryModalOpen(false);
+          setMapsModalOpen(false);
+          setVsCodeModalOpen(false);
+          setVolumePopoverOpen(false);
+          setMobileModalOpen(true);
+        }}
+        onOpenMaps={() => {
+          setConversationOpen(false);
+          setSettingsMenuOpen(false);
+          setVoicePanelOpen(false);
+          setActionsPanelOpen(false);
+          setPhonePanelOpen(false);
+          setDualControlPanelOpen(false);
+          setBrowserModalOpen(false);
+          setWhatsappModalOpen(false);
+          setMobileModalOpen(false);
+          setMemoryModalOpen(false);
+          setVsCodeModalOpen(false);
+          setVolumePopoverOpen(false);
+          setMapsModalOpen(true);
+        }}
+        onOpenBrowser={() => {
+          setConversationOpen(false);
+          setSettingsMenuOpen(false);
+          setVoicePanelOpen(false);
+          setActionsPanelOpen(false);
+          setPhonePanelOpen(false);
+          setDualControlPanelOpen(false);
+          setWhatsappModalOpen(false);
+          setMobileModalOpen(false);
+          setMemoryModalOpen(false);
+          setMapsModalOpen(false);
+          setVsCodeModalOpen(false);
+          setVolumePopoverOpen(false);
+          setBrowserModalOpen(true);
+        }}
+        onOpenWhatsapp={() => {
+          setConversationOpen(false);
+          setSettingsMenuOpen(false);
+          setVoicePanelOpen(false);
+          setActionsPanelOpen(false);
+          setPhonePanelOpen(false);
+          setDualControlPanelOpen(false);
+          setBrowserModalOpen(false);
+          setMobileModalOpen(false);
+          setMemoryModalOpen(false);
+          setMapsModalOpen(false);
+          setVsCodeModalOpen(false);
+          setVolumePopoverOpen(false);
+          setWhatsappModalOpen(true);
+        }}
+        onToggleLaptopBridge={() => {
+          setConversationOpen(false);
+          setSettingsMenuOpen(false);
+          setVoicePanelOpen(false);
+          setPhonePanelOpen(false);
+          setDualControlPanelOpen(false);
+          setMobileModalOpen(false);
+          setMemoryModalOpen(false);
+          setVolumePopoverOpen(false);
+          setActionsPanelOpen((v) => !v);
+        }}
+        onToggleMemory={() => {
+          setConversationOpen(false);
+          setSettingsMenuOpen(false);
+          setVoicePanelOpen(false);
+          setActionsPanelOpen(false);
+          setPhonePanelOpen(false);
+          setDualControlPanelOpen(false);
+          setBrowserModalOpen(false);
+          setWhatsappModalOpen(false);
+          setMobileModalOpen(false);
+          setVolumePopoverOpen(false);
+          setMemoryModalOpen((v) => !v);
+        }}
+        onTogglePhone={() => {
+          setConversationOpen(false);
+          setSettingsMenuOpen(false);
+          setVoicePanelOpen(false);
+          setActionsPanelOpen(false);
+          setDualControlPanelOpen(false);
+          setVolumePopoverOpen(false);
+          setMobileModalOpen(false);
+          setMemoryModalOpen(false);
+          setPhonePanelOpen((v) => !v);
+        }}
+        onToggleDualControl={() => {
+          setConversationOpen(false);
+          setActionsPanelOpen(false);
+          setVoicePanelOpen(false);
+          setPhonePanelOpen(false);
+          setVolumePopoverOpen(false);
+          setMemoryModalOpen(false);
+          setSettingsMenuOpen(false);
+          setDualControlPanelOpen((v) => !v);
+        }}
+        onToggleVoiceSettings={() => {
+          setConversationOpen(false);
+          setActionsPanelOpen(false);
+          setSettingsMenuOpen(false);
+          setPhonePanelOpen(false);
+          setDualControlPanelOpen(false);
+          setVolumePopoverOpen(false);
+          setMemoryModalOpen(false);
+          setVoicePanelOpen((v) => !v);
+        }}
+        onToggleSettingsMenu={() => {
+          setConversationOpen(false);
+          setActionsPanelOpen(false);
+          setVoicePanelOpen(false);
+          setPhonePanelOpen(false);
+          setVolumePopoverOpen(false);
+          setMemoryModalOpen(false);
+          setDualControlPanelOpen(false);
+          setSettingsMenuOpen((v) => !v);
+        }}
+      />
+
+      {/* Center Stage Overlay (Transient captions, phone status, timers, error alerts) */}
       <main className="pointer-events-none relative z-10 flex flex-1 flex-col items-center justify-end px-4 pb-2">
+        {!hudHidden &&
+          (phoneSnapshot.phase === 'connecting' ||
+            phoneSnapshot.phase === 'ringing' ||
+            phoneSnapshot.phase === 'connected' ||
+            (phoneSnapshot.phase === 'ended' && !phoneEndedDismissed)) && (
+            <div className="pointer-events-auto mb-3 flex items-center gap-3 rounded-xl border border-white/15 bg-[#080b16]/94 px-4 py-2 text-xs shadow-lg">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  phoneSnapshot.phase === 'connected'
+                    ? 'animate-pulse bg-emerald-400'
+                    : phoneSnapshot.phase === 'ended'
+                      ? 'bg-slate-400'
+                      : 'animate-ping bg-amber-400'
+                }`}
+              />
+              <span className="font-semibold text-white">
+                Phone:{' '}
+                {phoneSnapshot.phase === 'connecting'
+                  ? 'Connecting'
+                  : phoneSnapshot.phase === 'ringing'
+                    ? 'Ringing'
+                    : phoneSnapshot.phase === 'connected'
+                      ? 'Connected'
+                      : 'Ended'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPhonePanelOpen(true)}
+                className="font-medium text-cyan-300 underline underline-offset-2 hover:text-cyan-200"
+              >
+                Open
+              </button>
+              {phoneSnapshot.phase === 'ended' ? (
+                <button
+                  type="button"
+                  onClick={() => setPhoneEndedDismissed(true)}
+                  aria-label="Dismiss phone call status"
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={phoneActionBusy}
+                  onClick={() => void handlePhoneHangup()}
+                  className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-2 py-0.5 text-[11px] font-medium text-rose-100 hover:bg-rose-500/30"
+                >
+                  End
+                </button>
+              )}
+            </div>
+          )}
+
         {!hudHidden && snapshot.activeTimer && (
           <div className="pointer-events-auto mb-3 flex items-center gap-3 rounded-xl border border-white/12 bg-[#080b16]/92 px-4 py-2 shadow-lg">
             <Timer className={`h-4 w-4 ${accentTextClass}`} />
@@ -906,45 +2114,209 @@ export function AssistantUI() {
           </div>
         )}
 
-        {!hudHidden && snapshot.cameraStatus === 'active' && !anyDrawerOpen && (
-          <div className="pointer-events-auto fixed right-4 bottom-24 z-20 w-36 overflow-hidden rounded-2xl border border-emerald-400/40 bg-[#080b16]/95 shadow-2xl sm:right-8 sm:bottom-24 sm:w-44">
-            <div className="flex items-center justify-between gap-1 border-b border-white/10 px-2.5 py-1.5">
-              <div className="flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                <span className="text-[10px] font-semibold tracking-wide text-emerald-200 uppercase">
-                  Live Cam
-                </span>
-              </div>
-              <div className="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => void assistant.switchCameraFacing()}
-                  aria-label="Switch front or back camera"
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 hover:text-white"
-                >
-                  <SwitchCamera className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => assistant.stopCamera()}
-                  aria-label="Turn off live camera"
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-rose-500/25 hover:text-rose-200"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-            <video
-              ref={floatingCameraPreviewRef}
-              muted
-              playsInline
-              autoPlay
-              className={`aspect-video w-full bg-black object-cover ${
-                snapshot.cameraFacingMode === 'user' ? '-scale-x-100' : ''
+        {!hudHidden &&
+          !anyDrawerOpen &&
+          !myraWorkspaceOpen &&
+          (snapshot.screenShareStatus === 'active' ||
+            snapshot.cameraStatus === 'active' ||
+            (remoteScreenLive && Boolean(remoteScreenDataUrl))) && (
+            <div
+              className={`pointer-events-auto fixed bottom-24 z-20 flex flex-col items-end gap-2.5 transition-all duration-200 sm:bottom-28 ${
+                sidebarCollapsed
+                  ? 'right-4 sm:right-6'
+                  : 'right-4 md:right-[252px]'
               }`}
-            />
-          </div>
-        )}
+            >
+              {snapshot.screenShareStatus === 'active' && (
+                <div
+                  className={`overflow-hidden rounded-2xl border border-emerald-400/40 bg-[#080b16]/95 shadow-2xl transition-all ${
+                    floatingScreenExpanded
+                      ? 'w-[min(90vw,540px)]'
+                      : 'w-44 sm:w-52'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 border-b border-white/10 px-2.5 py-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
+                      <span className="truncate text-[10px] font-semibold tracking-wide text-emerald-200 uppercase">
+                        Live Screen
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateRgbSettings({ enabled: !rgbSettings.enabled })
+                        }
+                        aria-label={
+                          rgbSettings.enabled
+                            ? 'Turn off RGB screen lighting'
+                            : 'Turn on RGB screen lighting'
+                        }
+                        title={
+                          rgbSettings.enabled
+                            ? 'RGB Lighting ON (click to turn off)'
+                            : 'RGB Lighting OFF (click to turn on)'
+                        }
+                        className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                          rgbSettings.enabled
+                            ? 'bg-fuchsia-500/20 text-fuchsia-200 hover:bg-fuchsia-500/30'
+                            : 'text-slate-400 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <Sparkles className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFloatingScreenExpanded((v) => !v)}
+                        aria-label={
+                          floatingScreenExpanded
+                            ? 'Minimize live screen preview'
+                            : 'Expand live screen preview'
+                        }
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 hover:text-white"
+                      >
+                        {floatingScreenExpanded ? (
+                          <Minimize2 className="h-3 w-3" />
+                        ) : (
+                          <Maximize2 className="h-3 w-3" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => assistant.stopScreenShare()}
+                        aria-label="Stop live screen share"
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-rose-500/25 hover:text-rose-200"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <video
+                    ref={floatingScreenPreviewRef}
+                    muted
+                    playsInline
+                    autoPlay
+                    className="aspect-video w-full bg-black object-contain"
+                  />
+                </div>
+              )}
+
+              {snapshot.screenShareStatus !== 'active' &&
+                remoteScreenLive &&
+                remoteScreenDataUrl && (
+                  <div
+                    className={`overflow-hidden rounded-2xl border border-cyan-400/40 bg-[#080b16]/95 shadow-2xl transition-all ${
+                      floatingScreenExpanded
+                        ? 'w-[min(90vw,540px)]'
+                        : 'w-44 sm:w-52'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 border-b border-white/10 px-2.5 py-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-cyan-400" />
+                        <span className="truncate text-[10px] font-semibold tracking-wide text-cyan-200 uppercase">
+                          Laptop Screen
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setFloatingScreenExpanded((v) => !v)}
+                          aria-label={
+                            floatingScreenExpanded
+                              ? 'Minimize laptop screen preview'
+                              : 'Expand laptop screen preview'
+                          }
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 hover:text-white"
+                        >
+                          {floatingScreenExpanded ? (
+                            <Minimize2 className="h-3 w-3" />
+                          ) : (
+                            <Maximize2 className="h-3 w-3" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRemoteScreenLive(false);
+                            assistant.setRemoteScreenFrame(null);
+                          }}
+                          aria-label="Stop remote laptop live screen"
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-rose-500/25 hover:text-rose-200"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <img
+                      src={remoteScreenDataUrl}
+                      alt="Live laptop screen"
+                      onClick={(e) => void handleRemoteScreenClick(e, 'left')}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        void handleRemoteScreenClick(e, 'right');
+                      }}
+                      className="aspect-video w-full cursor-crosshair bg-black object-contain"
+                    />
+                  </div>
+                )}
+
+              {snapshot.cameraStatus === 'active' && (
+                <div className="w-36 overflow-hidden rounded-2xl border border-emerald-400/40 bg-[#080b16]/95 shadow-2xl sm:w-44">
+                  <div className="flex items-center justify-between gap-1 border-b border-white/10 px-2.5 py-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                      <span className="text-[10px] font-semibold tracking-wide text-emerald-200 uppercase">
+                        Live Cam
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void assistant.switchCameraFacing()}
+                        aria-label="Switch front or back camera"
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 hover:text-white"
+                      >
+                        <SwitchCamera className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => assistant.stopCamera()}
+                        aria-label="Turn off live camera"
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-rose-500/25 hover:text-rose-200"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <video
+                      ref={floatingCameraPreviewRef}
+                      muted
+                      playsInline
+                      autoPlay
+                      className={`aspect-video w-full bg-black object-cover ${
+                        snapshot.cameraFacingMode === 'user' ? '-scale-x-100' : ''
+                      }`}
+                    />
+                    <canvas
+                      ref={floatingCameraCanvasRef}
+                      width={320}
+                      height={180}
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                    />
+                    {snapshot.dualControl.gestureControlEnabled &&
+                      snapshot.dualControl.currentGesture !== 'none' && (
+                        <div className="pointer-events-none absolute inset-x-1.5 bottom-1.5 rounded bg-[#070a15]/90 px-2 py-0.5 text-center text-[10px] font-semibold text-cyan-200">
+                          {snapshot.dualControl.currentGestureLabel}
+                        </div>
+                      )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
         {!hudHidden && snapshot.cameraError && (
           <div
@@ -1011,11 +2383,53 @@ export function AssistantUI() {
             </button>
           </div>
         )}
+
+        {!hudHidden && snapshot.dualControl.pendingConfirmation && (
+          <div
+            role="alertdialog"
+            aria-label="Action confirmation required"
+            className="pointer-events-auto mb-2.5 flex w-full max-w-md flex-col gap-2.5 rounded-2xl border border-amber-400/55 bg-[#1b1507]/96 px-4 py-3 text-left shadow-xl"
+          >
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-semibold tracking-wider text-amber-200 uppercase">
+                  Confirmation Required
+                </p>
+                <p className="mt-0.5 text-xs font-medium text-white">
+                  {snapshot.dualControl.pendingConfirmation.description}
+                </p>
+                <p className="mt-0.5 text-[11px] text-amber-200/80">
+                  Thumbs Up / &ldquo;Confirm&rdquo; to proceed · Thumbs Down /
+                  &ldquo;Cancel&rdquo; to abort
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void assistant.confirmPendingDualAction()}
+                className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Confirm</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => assistant.cancelPendingDualAction()}
+                className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rose-400/45 bg-rose-500/15 px-3 text-xs font-semibold text-rose-100 hover:bg-rose-500/25"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Cancel</span>
+              </button>
+            </div>
+          </div>
+        )}
       </main>
 
-      {/* Bottom Control Dock */}
-      {!hudHidden && (
-        <footer className="relative z-20 mx-auto mb-3 flex w-full max-w-3xl flex-col items-center gap-2 px-3 sm:mb-5">
+      {/* Bottom Control Dock (MYRA mode only; hidden while Command Centre shell is active) */}
+      {!hudHidden && !myraWorkspaceOpen && !commandCentreActive && agentSnap.activeAgent === 'myra' && (
+        <footer className="relative z-20 mx-auto mb-2.5 flex w-full max-w-3xl flex-col items-center gap-2 px-3 pb-[env(safe-area-inset-bottom)] sm:mb-5">
           {/* Quick Inline Voice Volume Slider Popover */}
           {volumePopoverOpen && (
             <div className="flex items-center gap-3 rounded-xl border border-white/12 bg-[#080b16]/96 px-4 py-2.5 shadow-2xl">
@@ -1053,38 +2467,86 @@ export function AssistantUI() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-white/12 bg-[#080b16]/94 p-1.5 shadow-2xl sm:gap-2 sm:p-2">
-            {/* Primary Microphone Start / Stop Voice Session Button */}
+          <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-purple-500/25 bg-[#070614]/95 p-1.5 shadow-[0_0_40px_rgba(139,92,246,0.2)] sm:gap-2 sm:p-2">
+            {/* Glowing Circular Voice Visualizer Orb */}
             <button
               type="button"
               disabled={isTransitioning}
               onClick={() => void assistant.toggleConnection()}
               aria-label={
                 isLive
-                  ? 'Stop listening and disconnect voice'
-                  : 'Start talking with MYRA'
+                  ? 'Voice visualizer — tap to end conversation'
+                  : 'Voice visualizer — tap to start conversation'
+              }
+              title={isLive ? 'End Conversation' : 'Start Conversation'}
+              className="relative flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full focus:outline-none disabled:cursor-wait"
+            >
+              <div
+                ref={voiceOrbRingRef}
+                aria-hidden="true"
+                className={`absolute inset-1 rounded-full border transition-colors ${
+                  isSpeakingNow
+                    ? 'border-purple-400/80 bg-gradient-to-tr from-purple-600/35 via-fuchsia-500/25 to-cyan-400/35'
+                    : isLive
+                      ? 'border-violet-400/75 bg-gradient-to-tr from-violet-600/30 to-cyan-500/25'
+                      : 'border-purple-500/45 bg-purple-950/50'
+                }`}
+              />
+              <div
+                ref={voiceOrbCoreRef}
+                className={`relative flex h-7 w-7 items-center justify-center rounded-full border ${
+                  isLive
+                    ? 'border-purple-300/60 bg-[#0d0720] text-purple-200'
+                    : 'border-purple-400/35 bg-[#090616] text-purple-300'
+                }`}
+              >
+                {isTransitioning ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-purple-300" />
+                ) : (
+                  <AudioLines className="h-3.5 w-3.5" />
+                )}
+              </div>
+            </button>
+
+            {/* Primary Start / End Conversation Button */}
+            <button
+              type="button"
+              disabled={isTransitioning}
+              onClick={() => void assistant.toggleConnection()}
+              aria-label={
+                isLive
+                  ? 'End conversation with MYRA'
+                  : 'Start conversation with MYRA'
               }
               className={`flex min-h-[46px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition-colors whitespace-nowrap disabled:cursor-wait ${
                 isLive
-                  ? 'border-rose-400/45 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30'
-                  : 'border-cyan-400/45 bg-gradient-to-r from-cyan-500/25 to-purple-500/25 text-white hover:from-cyan-500/35 hover:to-purple-500/35'
+                  ? 'border-rose-400/50 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30'
+                  : 'border-purple-400/55 bg-gradient-to-r from-purple-600/35 via-violet-500/30 to-cyan-500/25 text-white hover:from-purple-600/45 hover:to-cyan-500/35'
               }`}
             >
               {isTransitioning ? (
-                <Loader2 className="h-4 w-4 animate-spin text-cyan-300" />
+                <Loader2 className="h-4 w-4 animate-spin text-purple-300" />
               ) : isLive ? (
                 <PhoneOff className="h-4 w-4" />
               ) : (
-                <Mic className="h-4 w-4 text-cyan-300" />
+                <Mic className="h-4 w-4 text-purple-300" />
               )}
               <span>
                 {snapshot.state === 'connecting'
                   ? 'Connecting...'
                   : snapshot.state === 'disconnecting'
-                    ? 'Stopping...'
+                    ? 'Ending...'
                     : isLive
-                      ? 'Stop Mic'
-                      : 'Talk to MYRA'}
+                      ? (
+                        <>
+                          End<span className="hidden sm:inline"> Conversation</span>
+                        </>
+                      )
+                      : (
+                        <>
+                          Start<span className="hidden sm:inline"> Conversation</span>
+                        </>
+                      )}
               </span>
             </button>
 
@@ -1141,6 +2603,77 @@ export function AssistantUI() {
               )}
             </button>
 
+            {/* Double-Clap Wake Toggle Button */}
+            <button
+              type="button"
+              onClick={handleToggleClapWake}
+              aria-label={
+                clapSnap.enabled
+                  ? 'Disable double-clap wake'
+                  : 'Enable double-clap wake'
+              }
+              aria-pressed={clapSnap.enabled}
+              title={
+                clapSnap.error
+                  ? clapSnap.error
+                  : clapSnap.enabled
+                    ? 'Double-clap twice to wake or sleep MYRA (listening)'
+                    : 'Turn on microphone double-clap activation & sleep'
+              }
+              className={`relative flex min-h-[46px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+                clapSnap.enabled
+                  ? 'border-sky-400/50 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30'
+                  : clapSnap.permission === 'denied'
+                    ? 'border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                    : 'border-white/12 bg-white/[0.04] text-slate-300 hover:bg-white/[0.1] hover:text-white'
+              }`}
+            >
+              <Hand
+                className={`h-4 w-4 ${
+                  clapSnap.enabled ? 'text-sky-300' : 'text-slate-300'
+                }`}
+              />
+              <span className="hidden lg:inline">
+                {clapSnap.enabled
+                  ? clapSnap.clapProgress === 1
+                    ? 'Clap 1/2'
+                    : 'Clap On'
+                  : 'Clap Wake'}
+              </span>
+            </button>
+
+            {/* Standby Sleep Mode Button */}
+            <button
+              type="button"
+              onClick={triggerSleepMyra}
+              aria-label="Enter MYRA Standby Sleep Mode"
+              title="Put MYRA into low-power standby mode"
+              className="flex min-h-[46px] min-w-[46px] items-center justify-center rounded-xl border border-white/12 bg-white/[0.04] text-slate-300 transition-colors hover:bg-white/[0.1] hover:text-sky-200"
+            >
+              <Moon className="h-4 w-4" />
+            </button>
+
+            {/* Compact 1-tap Language Cycler on Mobile Screens */}
+            <button
+              type="button"
+              onClick={() => {
+                const idx = QUICK_LANGUAGES.findIndex(
+                  (l) => l.id === snapshot.personalitySettings.preferredLanguage
+                );
+                const next =
+                  QUICK_LANGUAGES[(idx + 1) % QUICK_LANGUAGES.length];
+                assistant.setPersonalitySettings({
+                  preferredLanguage: next.id,
+                });
+              }}
+              aria-label="Switch voice language"
+              className="flex min-h-[46px] min-w-[46px] items-center justify-center rounded-xl border border-white/12 bg-white/[0.04] px-2.5 text-xs font-medium text-cyan-200 transition-colors hover:bg-white/[0.1] whitespace-nowrap md:hidden"
+            >
+              {QUICK_LANGUAGES.find(
+                (l) => l.id === snapshot.personalitySettings.preferredLanguage
+              )?.short ?? 'Auto'}
+            </button>
+
             {/* Quick Language Selector (Auto / বাংলা / EN / हिन्दी) */}
             <div
               role="group"
@@ -1178,7 +2711,9 @@ export function AssistantUI() {
                 setSettingsMenuOpen(false);
                 setActionsPanelOpen(false);
                 setVoicePanelOpen(false);
+                setPhonePanelOpen(false);
                 setVolumePopoverOpen(false);
+                setMemoryModalOpen(false);
                 setConversationOpen((v) => !v);
               }}
               aria-label="Open conversation panel"
@@ -1207,7 +2742,9 @@ export function AssistantUI() {
                 setConversationOpen(false);
                 setActionsPanelOpen(false);
                 setSettingsMenuOpen(false);
+                setPhonePanelOpen(false);
                 setVolumePopoverOpen(false);
+                setMemoryModalOpen(false);
                 setVoicePanelOpen((v) => !v);
               }}
               aria-label="Open voice settings"
@@ -1222,6 +2759,53 @@ export function AssistantUI() {
               <span className="hidden sm:inline">Voice</span>
             </button>
 
+            {/* Dual Gesture & Voice Control Panel Button */}
+            <button
+              type="button"
+              onClick={() => {
+                setConversationOpen(false);
+                setActionsPanelOpen(false);
+                setVoicePanelOpen(false);
+                setPhonePanelOpen(false);
+                setVolumePopoverOpen(false);
+                setMemoryModalOpen(false);
+                setSettingsMenuOpen(false);
+                setDualControlPanelOpen((v) => !v);
+              }}
+              aria-label="Open dual gesture and voice controls"
+              aria-expanded={dualControlPanelOpen}
+              className={`relative flex min-h-[46px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+                dualControlPanelOpen ||
+                snapshot.dualControl.gestureControlEnabled ||
+                snapshot.dualControl.voiceControlEnabled
+                  ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-100'
+                  : 'border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.1]'
+              }`}
+            >
+              <Hand className="h-4 w-4 text-cyan-300" />
+              <span className="hidden sm:inline">Controls</span>
+              {(snapshot.dualControl.gestureControlEnabled ||
+                snapshot.dualControl.voiceControlEnabled) && (
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-emerald-400"
+                />
+              )}
+            </button>
+
+            {(snapshot.dualControl.gestureControlEnabled ||
+              snapshot.dualControl.voiceControlEnabled) && (
+              <button
+                type="button"
+                onClick={() => void assistant.triggerEmergencyStop()}
+                aria-label="Emergency stop voice and gesture control"
+                title="Emergency Stop"
+                className="flex min-h-[46px] min-w-[46px] items-center justify-center rounded-xl border border-rose-500/50 bg-rose-600/20 text-rose-200 transition-colors hover:bg-rose-600/35"
+              >
+                <OctagonAlert className="h-4 w-4" />
+              </button>
+            )}
+
             {/* Settings Button */}
             <button
               type="button"
@@ -1229,7 +2813,10 @@ export function AssistantUI() {
                 setConversationOpen(false);
                 setActionsPanelOpen(false);
                 setVoicePanelOpen(false);
+                setPhonePanelOpen(false);
                 setVolumePopoverOpen(false);
+                setMemoryModalOpen(false);
+                setDualControlPanelOpen(false);
                 setSettingsMenuOpen((v) => !v);
               }}
               aria-label="Open settings"
@@ -1244,6 +2831,16 @@ export function AssistantUI() {
             </button>
           </div>
         </footer>
+      )}
+
+      {/* Dual Hand Gesture & Voice Control Slide-Over Panel */}
+      {dualControlPanelOpen && (
+        <DualControlPanel
+          assistant={assistant}
+          snapshot={snapshot}
+          accentTextClass={accentTextClass}
+          onClose={() => setDualControlPanelOpen(false)}
+        />
       )}
 
       {/* Conversation Slide-Over Panel */}
@@ -1269,13 +2866,30 @@ export function AssistantUI() {
           isLive={isLive}
           elevenLabsReady={snapshot.elevenLabsReady}
           elevenLabsError={snapshot.elevenLabsError}
+          elevenLabsStatus={snapshot.elevenLabsStatus}
           accentTextClass={accentTextClass}
           onChange={(partial) => assistant.setPersonalitySettings(partial)}
           onToggleSpeakerMute={() => assistant.toggleSpeakerMute()}
-          onPreviewVoice={() => assistant.previewVoice()}
+          onPreviewVoice={(lang) => assistant.previewVoice(lang)}
+          onRefreshElevenLabs={() => assistant.refreshElevenLabsStatus()}
           onStopSpeaking={() => assistant.stopSpeaking()}
           onResetVoice={() => assistant.resetVoiceSettings()}
           onClose={() => setVoicePanelOpen(false)}
+        />
+      )}
+
+      {/* Two-Way Exotel AI Phone Call Drawer */}
+      {phonePanelOpen && (
+        <PhoneCallDrawer
+          snapshot={phoneSnapshot}
+          busy={phoneActionBusy}
+          actionError={phoneActionError}
+          accentTextClass={accentTextClass}
+          onRefresh={refreshPhoneStatus}
+          onCallMeConfirmed={handleCallMeConfirmed}
+          onHangup={handlePhoneHangup}
+          onClearActionError={() => setPhoneActionError(null)}
+          onClose={() => setPhonePanelOpen(false)}
         />
       )}
 
@@ -1286,13 +2900,21 @@ export function AssistantUI() {
           ambientMood={snapshot.ambientMood}
           conversationMode={snapshot.conversationMode}
           cameraPreset={cameraPreset}
-          customModelName={customModelName}
-          customModelError={customModelError}
           isLive={isLive}
           elevenLabsReady={snapshot.elevenLabsReady}
           elevenLabsError={snapshot.elevenLabsError}
+          elevenLabsStatus={snapshot.elevenLabsStatus}
           accentTextClass={accentTextClass}
+          gestureControlEnabled={snapshot.dualControl.gestureControlEnabled}
+          voiceControlEnabled={snapshot.dualControl.voiceControlEnabled}
+          cameraActive={snapshot.cameraStatus === 'active'}
+          stageMode={snapshot.stageMode}
+          laptopConnected={snapshot.laptopBridgeStatus === 'connected'}
+          memoryCount={memoryCount}
+          rgbSettings={rgbSettings}
+          liveScreenActive={liveScreenActive}
           onChange={(partial) => assistant.setPersonalitySettings(partial)}
+          onRgbSettingsChange={updateRgbSettings}
           onAmbientMoodChange={(mood) => assistant.setAmbientMood(mood)}
           onConversationModeChange={(mode) =>
             assistant.setConversationMode(mode)
@@ -1301,17 +2923,62 @@ export function AssistantUI() {
             setCameraPreset(preset);
             setResetCameraTrigger((n) => n + 1);
           }}
-          onSelectCustomModel={handleSelectCustomModel}
-          onClearCustomModel={handleClearCustomModel}
+          onToggleGestureControl={() =>
+            void assistant.setGestureControlEnabled(
+              !snapshot.dualControl.gestureControlEnabled
+            )
+          }
+          onToggleVoiceControl={() =>
+            assistant.setVoiceControlEnabled(
+              !snapshot.dualControl.voiceControlEnabled
+            )
+          }
+          onToggleCamera={() => void assistant.toggleCamera()}
+          onOpenDualControl={() => {
+            setSettingsMenuOpen(false);
+            setDualControlPanelOpen(true);
+          }}
+          onOpen3DStudio={() => {
+            setSettingsMenuOpen(false);
+            if (snapshot.stageMode === '3d_studio') {
+              assistant.setStageMode('avatar');
+            } else {
+              void assistant.enableThreeDWithHandControl();
+            }
+          }}
+          onOpenGoogleMaps={() => {
+            setSettingsMenuOpen(false);
+            setMapsModalOpen(true);
+          }}
+          onOpenVsCodeStudio={() => {
+            setSettingsMenuOpen(false);
+            setVsCodeModalOpen(true);
+          }}
+          onOpenWhatsapp={() => {
+            setSettingsMenuOpen(false);
+            setWhatsappModalOpen(true);
+          }}
+          onOpenPhone={() => {
+            setSettingsMenuOpen(false);
+            setPhonePanelOpen(true);
+          }}
           onOpenLaptopBridge={() => {
             setSettingsMenuOpen(false);
+            setMemoryModalOpen(false);
             setActionsPanelOpen(true);
+          }}
+          onOpenMemoryDashboard={() => {
+            setSettingsMenuOpen(false);
+            setActionsPanelOpen(false);
+            setMemoryModalOpen(true);
           }}
           onOpenVoiceSettings={() => {
             setSettingsMenuOpen(false);
+            setMemoryModalOpen(false);
             setVoicePanelOpen(true);
           }}
           onPreviewVoice={() => assistant.previewVoice()}
+          onRefreshElevenLabs={() => assistant.refreshElevenLabsStatus()}
           onReset={() => assistant.resetPersonalitySettings()}
           onClose={() => setSettingsMenuOpen(false)}
         />
@@ -1356,10 +3023,10 @@ export function AssistantUI() {
                     <p className="mt-1 text-sm font-medium text-white">
                       {snapshot.laptopBridgeStatus === 'connected' &&
                       snapshot.laptopInfo
-                        ? `Connected · ${snapshot.laptopInfo.hostname} (${snapshot.laptopInfo.platform})${snapshot.laptopInfo.version ? ` · v${snapshot.laptopInfo.version}` : ''}`
+                        ? `Connected (${snapshot.laptopInfo.transport === 'relay' ? 'Cloud Relay' : 'Direct'}) · ${snapshot.laptopInfo.hostname} (${snapshot.laptopInfo.platform})${snapshot.laptopInfo.version ? ` · v${snapshot.laptopInfo.version}` : ''}`
                         : snapshot.laptopBridgeStatus === 'checking'
-                          ? 'Checking local agent...'
-                          : 'Disconnected · 127.0.0.1:3847'}
+                          ? 'Checking laptop agent...'
+                          : 'Disconnected · Cloud Relay / 127.0.0.1:3847'}
                     </p>
                   </div>
                   <span
@@ -1376,15 +3043,14 @@ export function AssistantUI() {
 
                 {snapshot.laptopBridgeStatus === 'connected' &&
                   snapshot.laptopInfo &&
-                  !snapshot.laptopInfo.capabilities?.includes('run_workflow') && (
+                  !snapshot.laptopInfo.capabilities?.includes('run_shell') && (
                     <p className="mt-2 rounded-lg border border-amber-400/30 bg-amber-950/35 px-2.5 py-2 text-[11px] text-amber-200">
-                      Connected agent is older than v3.0. Download the new Agent (.mjs) below and restart it to unlock Keyboard, Mouse, Brightness, Screenshot &amp; Workflow Automation.
+                      Connected agent is older than v5.0. Download the updated Agent (.mjs) or Windows (.bat) below and restart it to unlock Cloud Relay (mobile/iframe access), Drives Explorer, File Reader &amp; Terminal Runner.
                     </p>
                   )}
 
                 <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                  Run the lightweight Node.js agent v3.0 on your laptop (127.0.0.1:3847).
-                  Say or type automation commands like &ldquo;Notepad kholke hello likho&rdquo;, &ldquo;Screenshot lo&rdquo;, &ldquo;Brightness 60% karo&rdquo;, or &ldquo;Coding mode chalu karo&rdquo;.
+                  Run the lightweight Node.js agent v5.0 on your laptop. Works directly on <code className="text-slate-300">127.0.0.1:3847</code> and automatically via HTTPS Cloud Relay from embedded preview &amp; mobile phones.
                 </p>
 
                 {snapshot.laptopBridgeStatus !== 'connected' &&
@@ -1440,7 +3106,7 @@ export function AssistantUI() {
                   </button>
 
                   <a
-                    href="/api/laptop-agent/download"
+                    href={laptopLinks.agentUrl}
                     download="myra-laptop-agent.mjs"
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3.5 text-xs font-medium text-cyan-200 transition-colors hover:bg-cyan-500/25 whitespace-nowrap shrink-0"
                   >
@@ -1449,7 +3115,7 @@ export function AssistantUI() {
                   </a>
 
                   <a
-                    href="/api/laptop-agent/download-bat"
+                    href={laptopLinks.batUrl}
                     download="myra-start-windows.bat"
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 text-xs font-medium text-emerald-200 transition-colors hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
                   >
@@ -1460,11 +3126,11 @@ export function AssistantUI() {
 
                 <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#050711] px-3 py-2">
                   <code className="font-mono-tabular truncate text-[11px] text-slate-300">
-                    cd $env:USERPROFILE\Downloads; node myra-laptop-agent.mjs
+                    {laptopLinks.psCommand}
                   </code>
                   <button
                     type="button"
-                    onClick={() => void handleCopyAgentCommand()}
+                    onClick={() => void handleCopyAgentCommand(laptopLinks.psCommand)}
                     aria-label="Copy Windows PowerShell command"
                     className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
                   >
@@ -1483,7 +3149,7 @@ export function AssistantUI() {
                     aria-expanded={showWindowsGuide}
                     className="flex w-full items-center justify-between text-left text-xs font-medium text-slate-300 transition-colors hover:text-white"
                   >
-                    <span>Windows Setup Guide (127.0.0.1:3847)</span>
+                    <span>Setup Guide (Pair Key: {laptopLinks.pairKey.slice(0, 8)}…)</span>
                     <span className="text-[11px] text-slate-400">
                       {showWindowsGuide ? 'Hide' : 'Show'}
                     </span>
@@ -1495,18 +3161,47 @@ export function AssistantUI() {
                         Install <span className="text-slate-200">Node.js 18+ LTS</span> on Windows if not installed.
                       </li>
                       <li>
-                        Download <span className="text-slate-200">myra-laptop-agent.mjs</span> and <span className="text-slate-200">myra-start-windows.bat</span> into Downloads.
+                        Download <span className="text-slate-200">Agent (.mjs)</span> and <span className="text-slate-200">Windows (.bat)</span> above — your Pair Key is pre-baked inside both files.
                       </li>
                       <li>
-                        Double-click <span className="text-slate-200">myra-start-windows.bat</span> so it listens on <code className="text-cyan-300">127.0.0.1:3847</code>.
+                        Double-click <span className="text-slate-200">myra-start-windows.bat</span> (or run the copied PowerShell command). It connects both locally and over HTTPS Cloud Relay.
                       </li>
                       <li>
-                        Tap <span className="text-slate-200">Check Connection</span> above. (If updating an older copy, re-download <span className="text-slate-200">Agent (.mjs)</span> and restart it for window minimize &amp; all-app search.)
+                        Tap <span className="text-slate-200">Check Connection</span> above — MYRA will also auto-detect it every few seconds.
                       </li>
                     </ol>
                   )}
                 </div>
               </section>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    snapshot.cameraStatus === 'active' &&
+                    snapshot.screenShareStatus === 'active'
+                  ) {
+                    assistant.stopCamera();
+                    assistant.stopScreenShare();
+                  } else {
+                    void assistant.startDualVision();
+                  }
+                }}
+                className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border px-4 text-xs font-semibold transition-colors ${
+                  snapshot.cameraStatus === 'active' &&
+                  snapshot.screenShareStatus === 'active'
+                    ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
+                    : 'border-cyan-400/35 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25'
+                }`}
+              >
+                <Zap className="h-4 w-4" />
+                <span>
+                  {snapshot.cameraStatus === 'active' &&
+                  snapshot.screenShareStatus === 'active'
+                    ? 'Both Live Screen + Live Camera ON (Tap to Stop)'
+                    : 'Turn On Live Screen + Live Camera Together'}
+                </span>
+              </button>
 
               <section className="rounded-2xl border border-white/10 bg-[#0d1222] p-4">
                 <div className="flex items-start justify-between gap-3">
@@ -1518,7 +3213,7 @@ export function AssistantUI() {
                       {snapshot.screenShareStatus === 'active'
                         ? isLive
                           ? `Streaming live frames${snapshot.screenShareResolution ? ` (${snapshot.screenShareResolution})` : ''}`
-                          : 'Screen captured — connect voice to share'
+                          : `Screen live${snapshot.screenShareResolution ? ` (${snapshot.screenShareResolution})` : ''} — active for voice & chat`
                         : 'Share your screen or window live'}
                     </p>
                   </div>
@@ -1558,6 +3253,13 @@ export function AssistantUI() {
                   </div>
                 )}
               </section>
+
+              <RgbLightingControls
+                settings={rgbSettings}
+                liveScreenActive={liveScreenActive}
+                onChange={updateRgbSettings}
+                compact
+              />
 
               <section className="rounded-2xl border border-white/10 bg-[#0d1222] p-4">
                 <div className="flex items-start justify-between gap-3">
@@ -1620,6 +3322,362 @@ export function AssistantUI() {
                         snapshot.cameraFacingMode === 'user' ? '-scale-x-100' : ''
                       }`}
                     />
+                  </div>
+                )}
+              </section>
+
+              {/* MYRA Built-In Chrome, Personal WhatsApp & Laptop Dedicated Chrome Shortcuts */}
+              <section className="rounded-2xl border border-cyan-400/25 bg-[#0d1222] p-4 space-y-2.5">
+                <p className="text-xs font-semibold tracking-wider text-cyan-200 uppercase">
+                  MYRA Browser &amp; Personal WhatsApp
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionsPanelOpen(false);
+                      setBrowserModalOpen(true);
+                    }}
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-2.5 text-xs font-medium text-cyan-100 hover:bg-cyan-500/25"
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>MYRA Chrome</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionsPanelOpen(false);
+                      setWhatsappModalOpen(true);
+                    }}
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-100 hover:bg-emerald-500/25"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>Personal WhatsApp</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={snapshot.laptopActionBusy}
+                  onClick={() =>
+                    void assistant.runConfirmedLaptopAction('open_myra_chrome', {
+                      url: 'https://www.google.com',
+                    })
+                  }
+                  className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-3 text-xs font-medium text-slate-200 hover:bg-white/[0.1] disabled:opacity-50"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 text-cyan-300" />
+                  <span>Open Dedicated MYRA Chrome on Laptop</span>
+                </button>
+              </section>
+
+              {/* Remote Laptop Screen View & Coordinate Mouse Click (Agent v4.0) */}
+              <section className="rounded-2xl border border-white/10 bg-[#0d1222] p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+                      Remote Laptop Screen &amp; Click
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      Click or right-click anywhere on screenshot
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={remoteScreenBusy}
+                      onClick={() => void captureRemoteScreen()}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 text-[11px] font-medium text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50"
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      <span>Capture</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!remoteScreenLive && !remoteScreenDataUrl) {
+                          void captureRemoteScreen();
+                        }
+                        setRemoteScreenLive((v) => !v);
+                      }}
+                      className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium ${
+                        remoteScreenLive
+                          ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-100'
+                          : 'border-white/15 bg-white/[0.05] text-slate-200'
+                      }`}
+                    >
+                      <span>{remoteScreenLive ? 'Live On' : 'Auto Live'}</span>
+                    </button>
+                  </div>
+                </div>
+                {remoteScreenError && (
+                  <p className="text-[11px] text-rose-300">{remoteScreenError}</p>
+                )}
+                {remoteScreenDataUrl && (
+                  <div className="overflow-hidden rounded-xl border border-cyan-400/25 bg-black">
+                    <img
+                      src={remoteScreenDataUrl}
+                      alt="Remote laptop screen"
+                      onClick={(e) => void handleRemoteScreenClick(e, 'left')}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        void handleRemoteScreenClick(e, 'right');
+                      }}
+                      className="aspect-video w-full cursor-crosshair object-contain"
+                    />
+                  </div>
+                )}
+              </section>
+
+              {/* Laptop Drives & File Explorer (Agent v5.0) */}
+              <section className="rounded-2xl border border-white/10 bg-[#0d1222] p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Folder className="h-4 w-4 text-amber-300" />
+                    <p className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+                      Laptop Drives &amp; Files
+                    </p>
+                  </div>
+                  {laptopFilesParent && (
+                    <button
+                      type="button"
+                      disabled={laptopFilesBusy}
+                      onClick={() => void loadLaptopFiles(laptopFilesParent)}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] px-2 text-[11px] text-slate-200 hover:bg-white/[0.1]"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                      <span>Up</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(['drives', 'desktop', 'downloads', 'documents', 'pictures', 'home'] as const).map(
+                    (shortcut) => (
+                      <button
+                        key={shortcut}
+                        type="button"
+                        disabled={laptopFilesBusy}
+                        onClick={() => void loadLaptopFiles(shortcut)}
+                        className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] capitalize text-slate-200 hover:border-amber-400/35 hover:bg-amber-500/15"
+                      >
+                        {shortcut === 'drives' && <HardDrive className="h-3 w-3 text-amber-300" />}
+                        <span>{shortcut}</span>
+                      </button>
+                    )
+                  )}
+                </div>
+
+                {laptopFilesPath && (
+                  <p className="truncate font-mono text-[10px] text-slate-400">
+                    {laptopFilesPath}
+                  </p>
+                )}
+                {laptopFilesError && (
+                  <p className="text-[11px] text-rose-300">{laptopFilesError}</p>
+                )}
+                {laptopFiles.length > 0 && (
+                  <div className="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-white/10 bg-[#050711] p-2">
+                    {laptopFiles.map((entry) => (
+                      <div
+                        key={entry.path}
+                        className="flex items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-200 hover:bg-white/[0.07]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            entry.isDir
+                              ? void loadLaptopFiles(entry.path)
+                              : void handleReadLaptopFile(entry.path)
+                          }
+                          className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left"
+                        >
+                          {entry.isDir ? (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                          ) : (
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+                          )}
+                          <span className="truncate">{entry.name}</span>
+                        </button>
+                        {!entry.isDir && (
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {entry.sizeBytes > 0 && (
+                              <span className="font-mono text-[10px] text-slate-500">
+                                {entry.sizeBytes > 1024 * 1024
+                                  ? `${(entry.sizeBytes / (1024 * 1024)).toFixed(1)}MB`
+                                  : `${Math.max(1, Math.round(entry.sizeBytes / 1024))}KB`}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenLaptopPath(entry.path)}
+                              className="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/[0.15]"
+                            >
+                              Open
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {laptopFilePreview && (
+                  <div className="rounded-xl border border-cyan-400/30 bg-[#050711] p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate font-mono text-[10px] text-cyan-200">
+                        {laptopFilePreview.path}
+                      </p>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenLaptopPath(laptopFilePreview.path)}
+                          className="rounded border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] text-slate-200 hover:bg-white/[0.12]"
+                        >
+                          Launch App
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLaptopFilePreview(null)}
+                          className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                          aria-label="Close file preview"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-black/50 p-2 font-mono text-[10px] leading-relaxed text-slate-200">
+                      {laptopFilePreview.content || '(empty file)'}
+                    </pre>
+                  </div>
+                )}
+              </section>
+
+              {/* Running Laptop Apps Manager (Agent v5.0) */}
+              <section className="rounded-2xl border border-white/10 bg-[#0d1222] p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AppWindow className="h-4 w-4 text-violet-300" />
+                    <p className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+                      Open Laptop Windows
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={laptopProcessesBusy}
+                    onClick={() => void loadLaptopProcesses()}
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] px-2.5 text-[11px] text-slate-200 hover:bg-white/[0.1]"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${laptopProcessesBusy ? 'animate-spin' : ''}`}
+                    />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+                {laptopProcessesError && (
+                  <p className="text-[11px] text-rose-300">{laptopProcessesError}</p>
+                )}
+                {laptopProcesses.length > 0 && (
+                  <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-white/10 bg-[#050711] p-2">
+                    {laptopProcesses.map((proc) => (
+                      <div
+                        key={proc.pid}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-white/5 bg-white/[0.03] px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-medium text-white">
+                            {proc.name}
+                          </p>
+                          <p className="truncate text-[10px] text-slate-400">
+                            {proc.title}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void assistant.runConfirmedLaptopAction('window_control', {
+                                command: 'restore',
+                                target: proc.name,
+                              })
+                            }
+                            className="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-white/[0.12]"
+                          >
+                            Focus
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void assistant.runConfirmedLaptopAction('window_control', {
+                                command: 'minimize',
+                                target: proc.name,
+                              })
+                            }
+                            className="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-white/[0.12]"
+                          >
+                            Min
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleKillLaptopProcess(proc.pid, proc.name)}
+                            className="rounded border border-rose-400/25 bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/25"
+                          >
+                            End
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Direct Laptop Terminal / PowerShell Runner (Agent v5.0) */}
+              <section className="rounded-2xl border border-white/10 bg-[#0d1222] p-4 space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <Terminal className="h-4 w-4 text-emerald-300" />
+                  <p className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+                    Laptop Terminal / PowerShell
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={shellCmdInput}
+                    onChange={(e) => setShellCmdInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && shellCmdInput.trim()) {
+                        void handleRunLaptopShell();
+                      }
+                    }}
+                    placeholder="whoami, ipconfig, dir, node -v..."
+                    className="min-h-[38px] w-full min-w-0 rounded-lg border border-white/15 bg-[#050711] px-3 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={shellBusy || !shellCmdInput.trim()}
+                    onClick={() => void handleRunLaptopShell()}
+                    className="min-h-[38px] shrink-0 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 text-xs font-medium text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    {shellBusy ? 'Running...' : 'Run'}
+                  </button>
+                </div>
+                {shellError && (
+                  <p className="text-[11px] text-rose-300">{shellError}</p>
+                )}
+                {shellOutput && (
+                  <div className="rounded-xl border border-white/10 bg-[#050711] p-2.5">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span>Exit code: {shellOutput.exitCode}</span>
+                      <button
+                        type="button"
+                        onClick={() => setShellOutput(null)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-emerald-100">
+                      {[shellOutput.stdout, shellOutput.stderr].filter(Boolean).join('\n') || '(no output)'}
+                    </pre>
                   </div>
                 )}
               </section>
@@ -2544,6 +4602,329 @@ export function AssistantUI() {
             </div>
           </aside>
         </div>
+      )}
+      <MyraBrowserModal
+        open={browserModalOpen}
+        initialUrl={browserRequestedUrl}
+        laptopConnected={snapshot.laptopBridgeStatus === 'connected'}
+        onOpenOnLaptopChrome={(url) => {
+          void assistant.runConfirmedLaptopAction('open_myra_chrome', { url });
+        }}
+        onClose={() => setBrowserModalOpen(false)}
+      />
+
+      <PersonalWhatsAppModal
+        open={whatsappModalOpen}
+        snapshot={whatsappSnapshot}
+        onRefreshStatus={refreshWhatsappStatus}
+        onOpenWebWhatsAppInChrome={() => {
+          setWhatsappModalOpen(false);
+          setBrowserRequestedUrl('https://web.whatsapp.com');
+          setBrowserModalOpen(true);
+        }}
+        onClose={() => setWhatsappModalOpen(false)}
+      />
+
+      <MobileConnectModal
+        open={mobileModalOpen}
+        accentTextClass={accentTextClass}
+        onOpenPhoneDrawer={() => {
+          setMobileModalOpen(false);
+          setPhonePanelOpen(true);
+        }}
+        onClose={() => setMobileModalOpen(false)}
+      />
+
+      <MemoryDashboardModal
+        open={memoryModalOpen}
+        accentTextClass={accentTextClass}
+        onClose={() => setMemoryModalOpen(false)}
+      />
+
+      <VSCodeStudioModal
+        open={vsCodeModalOpen}
+        project={snapshot.vsCodeProject}
+        generating={snapshot.vsCodeGenerating}
+        error={snapshot.vsCodeError}
+        initialPrompt={
+          vsCodeRemixPrompt ?? snapshot.vsCodeOpenRequest?.initialPrompt
+        }
+        laptopConnected={snapshot.laptopBridgeStatus === 'connected'}
+        onGenerateProject={(opts) => assistant.generateAndOpenVsCodeProject(opts)}
+        onPushToVsCode={(proj) => assistant.pushProjectToLaptopVsCode(proj)}
+        onClose={() => {
+          setVsCodeModalOpen(false);
+          setVsCodeRemixPrompt(null);
+        }}
+      />
+
+      <GoogleMapsModal
+        open={mapsModalOpen}
+        mapsCommand={snapshot.mapsCommand}
+        mapsTelemetry={snapshot.mapsTelemetry}
+        dualControl={snapshot.dualControl}
+        cameraStatus={snapshot.cameraStatus}
+        cameraFacingMode={snapshot.cameraFacingMode}
+        cameraStream={assistant.getCameraStream()}
+        subscribeHandLandmarks={(cb) => assistant.subscribeHandLandmarks(cb)}
+        subscribeHandPose={(cb) => assistant.subscribeHandPose(cb)}
+        onToggleCamera={() => void assistant.toggleCamera()}
+        onToggleGestureControl={() =>
+          void assistant.setGestureControlEnabled(
+            !snapshot.dualControl.gestureControlEnabled
+          )
+        }
+        onToggleVoiceControl={() =>
+          assistant.setVoiceControlEnabled(
+            !snapshot.dualControl.voiceControlEnabled
+          )
+        }
+        onToggleGesturePause={(active) =>
+          assistant.setGoogleMapsTelemetry({
+            gestureControlActive: active,
+            rotationModeActive: false,
+          })
+        }
+        onTelemetryChange={(partial) =>
+          assistant.setGoogleMapsTelemetry(partial)
+        }
+        onClose={() => setMapsModalOpen(false)}
+      />
+
+      {agentSnap.activeAgent !== 'myra' && (
+        <AgentWorkspaceView
+          agentSnap={agentSnap}
+          laptopBridgeConnected={snapshot.laptopBridgeStatus === 'connected'}
+          isLiveVoiceConnected={snapshot.connectionStatus === 'connected'}
+          isMicMuted={snapshot.isMuted}
+          isSpeakerMuted={snapshot.isSpeakerMuted}
+          getAudioLevel={getRgbAudioPulse}
+          onSendMessage={(text) => {
+            void assistant
+              .getAgentOrchestrator()
+              .sendMessageToAgent(text, agentSnap.activeAgent);
+          }}
+          onCallAgent={(targetId) => {
+            void assistant
+              .getAgentOrchestrator()
+              .callAgent(targetId, agentSnap.activeAgent, {
+                isUserInitiated: true,
+                speak: true,
+                immediateSwitch: true,
+              });
+          }}
+          onReturnToMyra={() => {
+            void assistant
+              .getAgentOrchestrator()
+              .return_to_myra({ speak: true, immediateSwitch: true });
+          }}
+          onOpenCommPanel={() => setAgentCommOpen(true)}
+          onClearHistory={(agentId) => {
+            assistant.getAgentOrchestrator().clearAgentHistory(agentId);
+          }}
+          onConfirmAction={(approved) => {
+            void assistant
+              .getAgentOrchestrator()
+              .resolvePendingConfirmation(approved);
+          }}
+          onToggleLiveVoice={() => void assistant.toggleConnection()}
+          onToggleMic={() => assistant.toggleMute()}
+          onToggleSpeaker={() => assistant.toggleSpeakerMute()}
+          onOpenVoiceSettings={() => setVoicePanelOpen(true)}
+          onTestAgentVoice={(agentId) => {
+            void assistant.getAgentOrchestrator().testAgentVoice(agentId);
+          }}
+          onStopSpeech={() => {
+            assistant.getAgentOrchestrator().stopSpeech();
+          }}
+          onClearVoiceError={(agentId) => {
+            assistant.getAgentOrchestrator().clearVoiceError(agentId);
+          }}
+        />
+      )}
+
+      {myraWorkspaceOpen && agentSnap.activeAgent === 'myra' && (
+        <AgentPersonalWorkspaceShell
+          agentId="myra"
+          laptopBridgeConnected={snapshot.laptopBridgeStatus === 'connected'}
+          onSendMessage={(text) => {
+            void assistant.getAgentOrchestrator().sendMessageToAgent(text, 'myra');
+          }}
+          onOpenCommPanel={() => setAgentCommOpen(true)}
+          onReturnToPrimary={() => setMyraWorkspaceOpen(false)}
+          primaryButtonLabel="Back to Stage"
+          onTestAgentVoice={(agentId) => {
+            void assistant.getAgentOrchestrator().testAgentVoice(agentId);
+          }}
+        />
+      )}
+
+      <AgentCommPanel
+        open={agentCommOpen}
+        agentSnap={agentSnap}
+        onClose={() => setAgentCommOpen(false)}
+        onCallAgent={(targetId) => {
+          setAgentCommOpen(false);
+          void assistant
+            .getAgentOrchestrator()
+            .callAgent(targetId, agentSnap.activeAgent, {
+              isUserInitiated: true,
+              speak: true,
+              immediateSwitch: true,
+            });
+        }}
+        onSendTask={(from, to, detail) => {
+          void assistant
+            .getAgentOrchestrator()
+            .send_task(from, to, detail.slice(0, 60), detail, {
+              switchToTarget: false,
+              speakResult: true,
+              isUserInitiated: true,
+            });
+        }}
+        onReturnToMyra={() => {
+          setAgentCommOpen(false);
+          void assistant
+            .getAgentOrchestrator()
+            .return_to_myra({ speak: true, immediateSwitch: true });
+        }}
+        onClearComms={() => {
+          assistant.getAgentOrchestrator().clearCommFeed();
+        }}
+        onTestAgentVoice={(agentId) => {
+          void assistant.getAgentOrchestrator().testAgentVoice(agentId);
+        }}
+      />
+
+      <AgentIntroSequence switchState={agentSnap.switchOverlay} />
+
+      {/* Explicit 7-state status, mic status, error recovery & compact live transcript HUD (outside Command Centre) */}
+      {bootDone &&
+        !isSleeping &&
+        !commandCentreActive &&
+        centerView === 'avatar' &&
+        snapshot.stageMode === 'avatar' &&
+        agentSnap.activeAgent === 'myra' && (() => {
+        const activeError = snapshot.error || clapSnap.error;
+        const lifecycleState: MyraLifecycleState = activeError
+          ? 'ERROR'
+          : isWakingPulse
+            ? 'WAKING'
+            : interruptedPulse
+              ? 'INTERRUPTED'
+              : snapshot.isThinking
+                ? 'THINKING'
+                : snapshot.state === 'speaking'
+                  ? 'SPEAKING'
+                  : snapshot.state === 'listening'
+                    ? 'LISTENING'
+                    : snapshot.state === 'connecting'
+                      ? 'WAKING'
+                      : 'SLEEP';
+        const micBlocked =
+          snapshot.micPermission === 'denied' || clapSnap.permission === 'denied';
+        const micActive =
+          (snapshot.state === 'listening' || snapshot.state === 'speaking') &&
+          !snapshot.isMuted;
+        const micLabel = micBlocked
+          ? 'Mic Blocked'
+          : snapshot.isMuted
+            ? 'Mic Muted'
+            : micActive
+              ? 'Mic Live'
+              : clapSnap.enabled
+                ? 'Clap Mic Ready'
+                : 'Mic Standby';
+
+        return (
+          <MyraStatusTranscriptHud
+            lifecycleState={lifecycleState}
+            micLabel={micLabel}
+            micActive={micActive || clapSnap.enabled}
+            micBlocked={micBlocked}
+            recentHistory={snapshot.conversationHistory}
+            livePreview={snapshot.liveTranscriptPreview}
+            errorMessage={activeError}
+            onRetryError={() => {
+              assistant.clearError();
+              void assistant.connect({ skipOpeningGreeting: true });
+            }}
+            onDismissError={() => {
+              assistant.clearError();
+              if (clapSnap.error) {
+                clapDetectorRef.current?.disable();
+              }
+            }}
+            onOpenTranscript={() => {
+              setActionsPanelOpen(false);
+              setSettingsMenuOpen(false);
+              setVoicePanelOpen(false);
+              setPhonePanelOpen(false);
+              setConversationOpen(true);
+            }}
+          />
+        );
+      })()}
+
+      {/* Main Futuristic JARVIS-Style Command Centre Shell */}
+      {bootDone &&
+        !isSleeping &&
+        snapshot.stageMode === 'avatar' &&
+        agentSnap.activeAgent === 'myra' &&
+        !myraWorkspaceOpen &&
+        !anyDrawerOpen &&
+        !agentCommOpen && (
+          <CommandCentreShell
+            assistant={assistant}
+            snapshot={snapshot}
+            agentSnap={agentSnap}
+            centerView={centerView}
+            onChangeCenterView={setCenterView}
+            commandMode={commandMode}
+            onChangeCommandMode={handleChangeCommandMode}
+            clapEnabled={clapSnap.enabled}
+            clapProgress={clapSnap.clapProgress}
+            onToggleClapWake={handleToggleClapWake}
+            onSleep={triggerSleepMyra}
+            onSelectAgent={handleSelectCommandAgent}
+            onOpenTeamControl={() => setAgentCommOpen(true)}
+            onNavSelect={handleCommandNav}
+            activeNav={activeNav}
+            onSendCommand={handleSendCommandText}
+            onToggleVoiceMic={handleToggleCommandMic}
+            onToggleSpeakerMute={() => assistant.toggleSpeakerMute()}
+            onTestVoice={() => {
+              void assistant.previewVoice();
+            }}
+            onRetryError={() => {
+              assistant.unlockAudio();
+              void assistant.retryLastMessage();
+            }}
+            onChangeLanguage={(lang) =>
+              assistant.setPersonalitySettings({ preferredLanguage: lang })
+            }
+          />
+        )}
+
+      <MyraWakeSleepOverlay
+        isSleeping={isSleeping}
+        wakePulseId={wakePulseId}
+        clapEnabled={clapSnap.enabled}
+        clapProgress={clapSnap.clapProgress}
+        clapPermission={clapSnap.permission}
+        clapError={clapSnap.error}
+        clapWindowMs={clapWindowMs}
+        clapSensitivity={clapSensitivity}
+        onChangeClapWindow={handleChangeClapWindow}
+        onChangeClapSensitivity={handleChangeClapSensitivity}
+        onWake={() => {
+          void triggerWakeMyra();
+        }}
+        onToggleClap={handleToggleClapWake}
+      />
+
+      {!bootDone && (
+        <MyraBootSequence onComplete={() => setBootDone(true)} />
       )}
     </div>
   );

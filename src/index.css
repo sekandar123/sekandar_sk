@@ -24,3 +24,464 @@
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ── MYRA Live Screen RGB Ambient Lighting (GPU-composited, 0% idle cost) ── */
+@property --myra-rgb-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes myra-rgb-spin {
+  to {
+    --myra-rgb-angle: 360deg;
+  }
+}
+
+@keyframes myra-rgb-breathe {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes myra-rgb-pan {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes myra-rgb-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.myra-rgb-root {
+  opacity: calc(var(--myra-rgb-brightness, 0.8) * var(--myra-rgb-pulse, 1));
+  animation: myra-rgb-fade-in 380ms ease-out both;
+  will-change: opacity;
+  contain: strict;
+}
+
+.myra-rgb-ambient-top,
+.myra-rgb-ambient-bottom,
+.myra-rgb-ambient-left,
+.myra-rgb-ambient-right {
+  position: absolute;
+  will-change: opacity;
+  animation: myra-rgb-breathe var(--myra-rgb-breathe-dur, 3.6s) ease-in-out infinite;
+}
+
+.myra-rgb-ambient-top {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: clamp(58px, 11vh, 108px);
+  background: linear-gradient(
+    90deg,
+    rgba(var(--rgb-c1), 0.56) 0%,
+    rgba(var(--rgb-c2), 0.5) 33%,
+    rgba(var(--rgb-c3), 0.54) 66%,
+    rgba(var(--rgb-c4), 0.56) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.36) 44%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.36) 44%, transparent 100%);
+}
+
+.myra-rgb-ambient-bottom {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: clamp(58px, 11vh, 108px);
+  background: linear-gradient(
+    90deg,
+    rgba(var(--rgb-c4), 0.54) 0%,
+    rgba(var(--rgb-c3), 0.5) 33%,
+    rgba(var(--rgb-c2), 0.52) 66%,
+    rgba(var(--rgb-c1), 0.54) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.36) 44%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.36) 44%, transparent 100%);
+}
+
+.myra-rgb-ambient-left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: clamp(54px, 8vw, 102px);
+  background: linear-gradient(
+    180deg,
+    rgba(var(--rgb-c1), 0.56) 0%,
+    rgba(var(--rgb-c2), 0.5) 35%,
+    rgba(var(--rgb-c3), 0.52) 68%,
+    rgba(var(--rgb-c4), 0.54) 100%
+  );
+  background-size: 100% 240%;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, rgba(0, 0, 0, 0.34) 45%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, rgba(0, 0, 0, 0.34) 45%, transparent 100%);
+}
+
+.myra-rgb-ambient-right {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: clamp(54px, 8vw, 102px);
+  background: linear-gradient(
+    180deg,
+    rgba(var(--rgb-c4), 0.54) 0%,
+    rgba(var(--rgb-c3), 0.52) 35%,
+    rgba(var(--rgb-c2), 0.5) 68%,
+    rgba(var(--rgb-c1), 0.56) 100%
+  );
+  background-size: 100% 240%;
+  -webkit-mask-image: linear-gradient(to left, #000 0%, rgba(0, 0, 0, 0.34) 45%, transparent 100%);
+  mask-image: linear-gradient(to left, #000 0%, rgba(0, 0, 0, 0.34) 45%, transparent 100%);
+}
+
+.myra-rgb-cycle .myra-rgb-ambient-top,
+.myra-rgb-cycle .myra-rgb-ambient-bottom {
+  animation:
+    myra-rgb-breathe var(--myra-rgb-breathe-dur, 3.6s) ease-in-out infinite,
+    myra-rgb-pan var(--myra-rgb-cycle-dur, 9.5s) ease-in-out infinite;
+}
+
+.myra-rgb-cycle .myra-rgb-ambient-left,
+.myra-rgb-cycle .myra-rgb-ambient-right {
+  animation:
+    myra-rgb-breathe var(--myra-rgb-breathe-dur, 3.6s) ease-in-out infinite,
+    myra-rgb-pan var(--myra-rgb-cycle-dur, 9.5s) ease-in-out infinite reverse;
+}
+
+/* Soft glass bezel corner reflection blooms */
+.myra-rgb-corner {
+  position: absolute;
+  width: clamp(180px, 24vw, 340px);
+  height: clamp(180px, 24vw, 340px);
+  pointer-events: none;
+  opacity: 0.42;
+  animation: myra-rgb-breathe var(--myra-rgb-breathe-dur, 3.6s) ease-in-out infinite;
+}
+
+.myra-rgb-corner-tl {
+  top: -20px;
+  left: -20px;
+  background: radial-gradient(circle at 0% 0%, rgba(var(--rgb-c1), 0.58) 0%, rgba(var(--rgb-c2), 0.16) 38%, transparent 72%);
+}
+
+.myra-rgb-corner-tr {
+  top: -20px;
+  right: -20px;
+  background: radial-gradient(circle at 100% 0%, rgba(var(--rgb-c4), 0.56) 0%, rgba(var(--rgb-c3), 0.16) 38%, transparent 72%);
+}
+
+.myra-rgb-corner-bl {
+  bottom: -20px;
+  left: -20px;
+  background: radial-gradient(circle at 0% 100%, rgba(var(--rgb-c2), 0.56) 0%, rgba(var(--rgb-c3), 0.16) 38%, transparent 72%);
+}
+
+.myra-rgb-corner-br {
+  bottom: -20px;
+  right: -20px;
+  background: radial-gradient(circle at 100% 100%, rgba(var(--rgb-c3), 0.58) 0%, rgba(var(--rgb-c4), 0.16) 38%, transparent 72%);
+}
+
+/* Crisp glowing LED tube strip hugging all 4 screen edges via masked conic border */
+.myra-rgb-tube-border {
+  position: absolute;
+  inset: 0;
+  padding: 5px;
+  background: conic-gradient(
+    from var(--myra-rgb-angle, 0deg),
+    rgba(var(--rgb-c1), 1) 0deg,
+    rgba(var(--rgb-c2), 1) 90deg,
+    rgba(var(--rgb-c3), 1) 180deg,
+    rgba(var(--rgb-c4), 1) 270deg,
+    rgba(var(--rgb-c1), 1) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  animation: myra-rgb-spin var(--myra-rgb-cycle-dur, 9.5s) linear infinite;
+  box-shadow:
+    inset 0 0 22px rgba(var(--rgb-c2), 0.52),
+    inset 0 0 8px rgba(var(--rgb-c3), 0.42);
+}
+
+/* Soft glossy reflection sheen hugging the inner bezel of all 4 edges */
+.myra-rgb-root::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow:
+    inset 0 2px 14px rgba(var(--rgb-c1), 0.42),
+    inset 0 -2px 14px rgba(var(--rgb-c3), 0.38),
+    inset 2px 0 14px rgba(var(--rgb-c2), 0.38),
+    inset -2px 0 14px rgba(var(--rgb-c4), 0.42);
+}
+
+.myra-rgb-static .myra-rgb-tube-border {
+  animation: myra-rgb-breathe var(--myra-rgb-breathe-dur, 3.6s) ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .myra-rgb-ambient-top,
+  .myra-rgb-ambient-bottom,
+  .myra-rgb-ambient-left,
+  .myra-rgb-ambient-right,
+  .myra-rgb-corner,
+  .myra-rgb-tube-border,
+  .myra-holo-ring-outer,
+  .myra-holo-ring-inner,
+  .myra-wake-flash,
+  .myra-wake-ring,
+  .myra-wake-core,
+  .myra-standby-breathe {
+    animation: none !important;
+  }
+}
+
+/* ── MYRA Futuristic Holographic Core, Wake-Up Burst & Standby Animations ── */
+@keyframes myra-holo-spin-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes myra-holo-spin-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes myra-wake-flash-anim {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes myra-wake-ring-expand {
+  0% {
+    transform: scale(0.35);
+    opacity: 0.95;
+  }
+  65% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(5.2);
+    opacity: 0;
+  }
+}
+
+@keyframes myra-wake-core-pulse {
+  0% {
+    transform: scale(0.5);
+    opacity: 0.9;
+  }
+  45% {
+    transform: scale(1.65);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes myra-standby-breathe-anim {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.62;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.myra-holo-ring-outer {
+  will-change: transform, opacity;
+  animation: myra-holo-spin-cw 26s linear infinite;
+}
+
+.myra-holo-ring-inner {
+  will-change: transform, opacity;
+  animation: myra-holo-spin-ccw 36s linear infinite;
+}
+
+.myra-wake-flash {
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(56, 189, 248, 0.34) 0%,
+    rgba(139, 92, 246, 0.16) 40%,
+    transparent 74%
+  );
+  will-change: opacity;
+  animation: myra-wake-flash-anim 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.myra-wake-ring {
+  will-change: transform, opacity;
+  box-shadow:
+    0 0 36px rgba(56, 189, 248, 0.55),
+    inset 0 0 24px rgba(56, 189, 248, 0.35);
+}
+
+.myra-wake-ring-1 {
+  animation: myra-wake-ring-expand 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.myra-wake-ring-2 {
+  box-shadow:
+    0 0 32px rgba(139, 92, 246, 0.45),
+    inset 0 0 20px rgba(139, 92, 246, 0.25);
+  animation: myra-wake-ring-expand 1.05s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both;
+}
+
+.myra-wake-core {
+  background: radial-gradient(
+    circle,
+    rgba(186, 230, 253, 0.65) 0%,
+    rgba(56, 189, 248, 0.35) 38%,
+    rgba(139, 92, 246, 0.18) 64%,
+    transparent 78%
+  );
+  will-change: transform, opacity;
+  animation: myra-wake-core-pulse 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.myra-standby-breathe {
+  will-change: transform, opacity;
+  animation: myra-standby-breathe-anim 4.2s ease-in-out infinite;
+}
+
+/* ── JARVIS-Style Command Centre Boot & Lightweight 3D AI Orb Animations ── */
+@keyframes myra-orb-spin-a {
+  from {
+    transform: rotateX(68deg) rotateZ(0deg);
+  }
+  to {
+    transform: rotateX(68deg) rotateZ(360deg);
+  }
+}
+
+@keyframes myra-orb-spin-b {
+  from {
+    transform: rotateY(64deg) rotateX(22deg) rotateZ(360deg);
+  }
+  to {
+    transform: rotateY(64deg) rotateX(22deg) rotateZ(0deg);
+  }
+}
+
+@keyframes myra-orb-spin-c {
+  from {
+    transform: rotateX(-58deg) rotateY(32deg) rotateZ(0deg);
+  }
+  to {
+    transform: rotateX(-58deg) rotateY(32deg) rotateZ(360deg);
+  }
+}
+
+@keyframes myra-orb-pulse-core {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+}
+
+@keyframes myra-boot-scan {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.myra-orb-ring-a {
+  will-change: transform;
+  animation: myra-orb-spin-a 12s linear infinite;
+}
+
+.myra-orb-ring-b {
+  will-change: transform;
+  animation: myra-orb-spin-b 16s linear infinite;
+}
+
+.myra-orb-ring-c {
+  will-change: transform;
+  animation: myra-orb-spin-c 20s linear infinite;
+}
+
+.myra-orb-core-pulse {
+  will-change: transform, opacity;
+  animation: myra-orb-pulse-core 3.2s ease-in-out infinite;
+}
+
+.myra-boot-progress-fill {
+  transform-origin: left center;
+  animation: myra-boot-scan 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .myra-orb-ring-a,
+  .myra-orb-ring-b,
+  .myra-orb-ring-c,
+  .myra-orb-core-pulse,
+  .myra-boot-progress-fill {
+    animation: none !important;
+  }
+}
+

@@ -1,0 +1,20 @@
+{
+  "appUrl": "https://ais-pre-zjbzjadhgpzdi57anhcebn-726487428568.asia-southeast1.run.app",
+  "fallbackAppUrl": "https://ais-dev-zjbzjadhgpzdi57anhcebn-726487428568.asia-southeast1.run.app",
+  "openMode": "app",
+  "singleInstanceTitleKeyword": "MYRA",
+  "singleInstanceLockPort": 47821,
+  "clapsRequired": 2,
+  "clapWindowMs": 850,
+  "minGapMs": 120,
+  "cooldownMs": 4000,
+  "sensitivity": "balanced",
+  "greetingEnabled": true,
+  "greetingText": "MYRA is ready, Boss. How can I help you?",
+  "chimeEnabled": true,
+  "startPaused": false,
+  "sampleRate": 16000,
+  "blockDurationMs": 20,
+  "inputDeviceIndex": null,
+  "optionalLocalAgentPath": ""
+}

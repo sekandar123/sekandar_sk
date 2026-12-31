@@ -1615,4 +1615,301 @@ export function createMugWrapTexture(anisotropy: number): THREE.CanvasTexture {
   return finalizeTexture(canvas, anisotropy, true);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Planetary & Space Gallery Procedural Textures (Zero External Assets)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function createSeededRng(seedInit: number): () => number {
+  let seed = seedInit % 2147483647;
+  if (seed <= 0) seed += 2147483646;
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
+
+export function createEarthSurfaceTexture(
+  anisotropy: number
+): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Deep ocean gradient
+    const ocean = ctx.createLinearGradient(0, 0, 0, h);
+    ocean.addColorStop(0, '#0c2d5e');
+    ocean.addColorStop(0.25, '#0b3c78');
+    ocean.addColorStop(0.5, '#0d4f94');
+    ocean.addColorStop(0.75, '#0b3c78');
+    ocean.addColorStop(1, '#0c2d5e');
+    ctx.fillStyle = ocean;
+    ctx.fillRect(0, 0, w, h);
+
+    const rng = createSeededRng(9127);
+
+    // Subtle ocean bathymetry swirls
+    for (let i = 0; i < 80; i++) {
+      const cx = rng() * w;
+      const cy = h * 0.14 + rng() * h * 0.72;
+      const rx = 30 + rng() * 95;
+      const ry = 14 + rng() * 42;
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
+      grad.addColorStop(0, 'rgba(34, 211, 238, 0.16)');
+      grad.addColorStop(1, 'rgba(13, 79, 148, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Continental landmass clusters (Americas, Eurasia/Africa, Australia, Islands)
+    const continentSeeds = [
+      { cx: 0.24, cy: 0.34, rx: 0.09, ry: 0.14, color: '#2d7a47' }, // North America
+      { cx: 0.29, cy: 0.62, rx: 0.055, ry: 0.14, color: '#2b8249' }, // South America
+      { cx: 0.54, cy: 0.33, rx: 0.16, ry: 0.13, color: '#3b8246' }, // Eurasia
+      { cx: 0.53, cy: 0.54, rx: 0.08, ry: 0.14, color: '#8f7d42' }, // Africa
+      { cx: 0.74, cy: 0.36, rx: 0.11, ry: 0.11, color: '#4d8a4b' }, // East Asia
+      { cx: 0.79, cy: 0.66, rx: 0.06, ry: 0.065, color: '#9c7143' }, // Australia
+      { cx: 0.43, cy: 0.2, rx: 0.045, ry: 0.045, color: '#649468' }, // Greenland / Northern
+    ];
+
+    for (const c of continentSeeds) {
+      for (let k = 0; k < 28; k++) {
+        const px = (c.cx + (rng() - 0.5) * c.rx * 1.45) * w;
+        const py = (c.cy + (rng() - 0.5) * c.ry * 1.45) * h;
+        const rad = (12 + rng() * 34) * (0.7 + c.rx * 3.2);
+        // Coastal shallow rim
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.22)';
+        ctx.beginPath();
+        ctx.arc(px, py, rad + 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Landmass core
+        ctx.fillStyle = k % 5 === 0 ? '#9f8b52' : c.color;
+        ctx.beginPath();
+        ctx.ellipse(
+          px,
+          py,
+          rad * (0.85 + rng() * 0.4),
+          rad * (0.7 + rng() * 0.4),
+          rng() * Math.PI,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+    }
+
+    // Mountain & forest texture details
+    for (let i = 0; i < 160; i++) {
+      const px = rng() * w;
+      const py = h * 0.15 + rng() * h * 0.7;
+      const r = 3 + rng() * 10;
+      ctx.fillStyle =
+        rng() > 0.5 ? 'rgba(20, 83, 45, 0.28)' : 'rgba(214, 186, 120, 0.22)';
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Polar ice caps
+    const northCap = ctx.createLinearGradient(0, 0, 0, h * 0.12);
+    northCap.addColorStop(0, '#f8fafc');
+    northCap.addColorStop(0.65, 'rgba(226, 240, 255, 0.85)');
+    northCap.addColorStop(1, 'rgba(226, 240, 255, 0)');
+    ctx.fillStyle = northCap;
+    ctx.fillRect(0, 0, w, h * 0.12);
+
+    const southCap = ctx.createLinearGradient(0, h * 0.88, 0, h);
+    southCap.addColorStop(0, 'rgba(226, 240, 255, 0)');
+    southCap.addColorStop(0.35, 'rgba(226, 240, 255, 0.85)');
+    southCap.addColorStop(1, '#f8fafc');
+    ctx.fillStyle = southCap;
+    ctx.fillRect(0, h * 0.88, w, h * 0.12);
+  }
+  const tex = finalizeTexture(canvas, anisotropy, true);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+export function createEarthCloudsTexture(
+  anisotropy: number
+): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    const rng = createSeededRng(3319);
+    for (let i = 0; i < 260; i++) {
+      const cx = rng() * w;
+      const cy = h * 0.08 + rng() * h * 0.84;
+      const rx = 24 + rng() * 90;
+      const ry = 8 + rng() * 24;
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
+      const alpha = 0.22 + rng() * 0.48;
+      grad.addColorStop(0, `rgba(255, 255, 255, ${alpha.toFixed(2)})`);
+      grad.addColorStop(0.55, `rgba(241, 245, 249, ${(alpha * 0.45).toFixed(2)})`);
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, (rng() - 0.5) * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = finalizeTexture(canvas, anisotropy, true);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+export function createMoonSurfaceTexture(
+  anisotropy: number
+): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#9ca3af';
+    ctx.fillRect(0, 0, w, h);
+    const rng = createSeededRng(7741);
+
+    // Lunar maria (dark basaltic plains)
+    for (let i = 0; i < 42; i++) {
+      const cx = rng() * w;
+      const cy = rng() * h;
+      const r = 34 + rng() * 95;
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, 'rgba(71, 78, 92, 0.52)');
+      g.addColorStop(0.65, 'rgba(92, 99, 114, 0.28)');
+      g.addColorStop(1, 'rgba(156, 163, 175, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Impact craters with bright ejecta rims and shadowed bowls
+    for (let i = 0; i < 240; i++) {
+      const cx = rng() * w;
+      const cy = 18 + rng() * (h - 36);
+      const r = 4 + rng() * 28;
+      // Bright ejecta rim
+      ctx.strokeStyle = 'rgba(229, 231, 235, 0.45)';
+      ctx.lineWidth = Math.max(1, r * 0.14);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      // Shaded bowl
+      const bowl = ctx.createRadialGradient(cx - r * 0.22, cy - r * 0.22, 0, cx, cy, r);
+      bowl.addColorStop(0, 'rgba(55, 65, 81, 0.48)');
+      bowl.addColorStop(0.72, 'rgba(107, 114, 128, 0.3)');
+      bowl.addColorStop(1, 'rgba(209, 213, 219, 0.18)');
+      ctx.fillStyle = bowl;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = finalizeTexture(canvas, anisotropy, true);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+export function createSaturnAtmosphereTexture(
+  anisotropy: number
+): THREE.CanvasTexture {
+  const w = 512;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const band = ctx.createLinearGradient(0, 0, 0, h);
+    band.addColorStop(0, '#9c8660');
+    band.addColorStop(0.14, '#cdb487');
+    band.addColorStop(0.26, '#e8d5ae');
+    band.addColorStop(0.38, '#d2b483');
+    band.addColorStop(0.49, '#f6e7c4');
+    band.addColorStop(0.6, '#d9ba85');
+    band.addColorStop(0.74, '#b89460');
+    band.addColorStop(0.88, '#cbb082');
+    band.addColorStop(1, '#8c7550');
+    ctx.fillStyle = band;
+    ctx.fillRect(0, 0, w, h);
+
+    const rng = createSeededRng(5021);
+    for (let i = 0; i < 65; i++) {
+      const y = rng() * h;
+      const bandH = 2 + rng() * 9;
+      ctx.fillStyle =
+        i % 2 === 0
+          ? 'rgba(255, 248, 225, 0.16)'
+          : 'rgba(138, 102, 58, 0.15)';
+      ctx.fillRect(0, y, w, bandH);
+    }
+  }
+  const tex = finalizeTexture(canvas, anisotropy, true);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+export function createSaturnRingsTexture(
+  anisotropy: number
+): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const c = size / 2;
+    const bands: Array<[number, number, string]> = [
+      [0.42, 0.49, 'rgba(196, 174, 140, 0.25)'],
+      [0.49, 0.57, 'rgba(232, 212, 174, 0.72)'],
+      [0.57, 0.68, 'rgba(246, 232, 200, 0.9)'],
+      // Cassini division gap around 0.69–0.73
+      [0.73, 0.86, 'rgba(218, 198, 164, 0.76)'],
+      [0.86, 0.94, 'rgba(182, 166, 142, 0.42)'],
+    ];
+    for (const [rIn, rOut, color] of bands) {
+      const mid = (rIn + rOut) * 0.5 * c;
+      const width = (rOut - rIn) * c;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.arc(c, c, mid, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Fine ice-ring striations
+    for (let r = 0.43; r < 0.93; r += 0.014) {
+      if (r > 0.68 && r < 0.73) continue;
+      ctx.strokeStyle =
+        Math.round(r * 100) % 2 === 0
+          ? 'rgba(255, 250, 235, 0.2)'
+          : 'rgba(110, 92, 68, 0.16)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(c, c, r * c, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  return finalizeTexture(canvas, anisotropy, true);
+}
+
+
 

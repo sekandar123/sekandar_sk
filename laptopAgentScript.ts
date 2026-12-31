@@ -14,25 +14,77 @@ if not exist "myra-laptop-agent.mjs" (
   pause
   exit /b 1
 )
-echo Starting MYRA Local Laptop Companion Agent on http://127.0.0.1:3847 ...
-node "%~dp0myra-laptop-agent.mjs"
-pause
-`;
+  echo Starting MYRA Local Laptop Companion Agent on http://127.0.0.1:3847 ...
+  node "%~dp0myra-laptop-agent.mjs" %*
+  pause
+  `;
 
 export const LAPTOP_AGENT_SCRIPT = `#!/usr/bin/env node
 /**
- * MYRA Local Laptop Companion Agent
- * Runs strictly on 127.0.0.1:3847 with zero external dependencies.
- * Allows MYRA (browser) to execute authorized actions on your laptop.
+ * MYRA Full Laptop Companion Agent v5.0.0
+ * Runs locally on 127.0.0.1:3847 AND optionally bridges securely via MYRA HTTPS Cloud Relay
+ * so embedded preview iframes, standalone tabs, and mobile phones have full laptop access.
  */
 import http from 'node:http';
 import os from 'node:os';
 import fs from 'node:fs';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 
 const PORT = 3847;
 const HOST = '127.0.0.1';
 const PLATFORM = os.platform();
+const AGENT_VERSION = '5.0.0';
+
+function readCliArg(flagName) {
+  const idx = process.argv.indexOf(flagName);
+  if (idx !== -1 && typeof process.argv[idx + 1] === 'string') {
+    return process.argv[idx + 1].trim();
+  }
+  return '';
+}
+
+const BAKED_RELAY_ORIGIN = '__MYRA_RELAY_ORIGIN__';
+const BAKED_PAIR_KEY = '__MYRA_PAIR_KEY__';
+const RELAY_ORIGIN = (
+  readCliArg('--relay') ||
+  process.env.MYRA_RELAY_URL ||
+  (!BAKED_RELAY_ORIGIN.startsWith('__MYRA_') ? BAKED_RELAY_ORIGIN : '')
+).replace(/\\/+$/, '');
+const PAIR_KEY = (
+  readCliArg('--pair') ||
+  process.env.MYRA_PAIR_KEY ||
+  (!BAKED_PAIR_KEY.startsWith('__MYRA_') ? BAKED_PAIR_KEY : '')
+).trim();
+
+const CAPABILITIES = [
+  'open_app',
+  'open_url',
+  'media_control',
+  'window_control',
+  'send_whatsapp',
+  'system_info',
+  'type_text',
+  'press_hotkey',
+  'mouse_action',
+  'mouse_move_click',
+  'brightness_control',
+  'power_control',
+  'take_screenshot',
+  'capture_screen',
+  'list_files',
+  'list_drives',
+  'read_file',
+  'write_file',
+  'open_path',
+  'list_processes',
+  'kill_process',
+  'run_shell',
+  'clipboard_get',
+  'clipboard_set',
+  'open_myra_chrome',
+  'run_workflow',
+];
 
 const APP_MAP = {
   win32: {
@@ -905,6 +957,374 @@ async function takeScreenshot() {
   return { savedPath: filePath, resolution: null };
 }
 
+async function captureScreenBase64() {
+  if (PLATFORM === 'win32') {
+    const ps = [
+      'Add-Type -AssemblyName System.Windows.Forms,System.Drawing;',
+      '$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds;',
+      '$bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height);',
+      '$g = [System.Drawing.Graphics]::FromImage($bmp);',
+      '$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size);',
+      '$ms = New-Object System.IO.MemoryStream;',
+      '$enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" } | Select-Object -First 1;',
+      '$ep = New-Object System.Drawing.Imaging.EncoderParameters(1);',
+      '$ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]65);',
+      'if ($enc) { $bmp.Save($ms, $enc, $ep) } else { $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png) };',
+      '$b64 = [Convert]::ToBase64String($ms.ToArray());',
+      '$ms.Dispose(); $g.Dispose(); $bmp.Dispose();',
+      'Write-Output ($bounds.Width.ToString() + "x" + $bounds.Height.ToString() + "|" + $b64);',
+    ].join(' ');
+    const out = await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+    const sep = out.indexOf('|');
+    if (sep <= 0) throw new Error('Failed to capture Windows screen.');
+    const dims = out.slice(0, sep);
+    const b64 = out.slice(sep + 1);
+    const [w, h] = dims.split('x').map((n) => Number(n) || 0);
+    return { imageDataUrl: \`data:image/jpeg;base64,\${b64}\`, width: w, height: h };
+  }
+
+  const tmpFile = path.join(os.tmpdir(), \`myra-live-\${Date.now()}.png\`);
+  try {
+    if (PLATFORM === 'darwin') {
+      await runExec('screencapture', ['-x', '-t', 'jpg', tmpFile]);
+    } else {
+      await runExec('scrot', [tmpFile]);
+    }
+    const buf = fs.readFileSync(tmpFile);
+    const mime = PLATFORM === 'darwin' ? 'image/jpeg' : 'image/png';
+    return { imageDataUrl: \`data:\${mime};base64,\${buf.toString('base64')}\`, width: 0, height: 0 };
+  } finally {
+    try { fs.unlinkSync(tmpFile); } catch {}
+  }
+}
+
+async function mouseMoveClick(payload = {}) {
+  const xPct = Math.max(0, Math.min(1, Number(payload.xPct ?? 0.5)));
+  const yPct = Math.max(0, Math.min(1, Number(payload.yPct ?? 0.5)));
+  const button = String(payload.button || 'left').toLowerCase().trim();
+  if (!['left', 'right', 'double'].includes(button)) {
+    throw new Error('Unsupported mouse button.');
+  }
+
+  if (PLATFORM === 'win32') {
+    const ps = [
+      'Add-Type -AssemblyName System.Windows.Forms;',
+      "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class MyraPtr { [DllImport(\\"user32.dll\\")] public static extern bool SetCursorPos(int X, int Y); [DllImport(\\"user32.dll\\")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo); }';",
+      '$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds;',
+      '$x = [int]([double]$env:MYRA_XPCT * $b.Width);',
+      '$y = [int]([double]$env:MYRA_YPCT * $b.Height);',
+      '[void][MyraPtr]::SetCursorPos($x, $y);',
+      'Start-Sleep -Milliseconds 40;',
+      '$btn = $env:MYRA_BTN;',
+      'if ($btn -eq "right") { [MyraPtr]::mouse_event(0x0008,0,0,0,[UIntPtr]::Zero); [MyraPtr]::mouse_event(0x0010,0,0,0,[UIntPtr]::Zero); }',
+      'elseif ($btn -eq "double") { [MyraPtr]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero); [MyraPtr]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [MyraPtr]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero); [MyraPtr]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero); }',
+      'else { [MyraPtr]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero); [MyraPtr]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero); }',
+      'Write-Output ($x.ToString() + "," + $y.ToString());',
+    ].join(' ');
+    const coords = await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      MYRA_XPCT: String(xPct),
+      MYRA_YPCT: String(yPct),
+      MYRA_BTN: button,
+    });
+    return { clickedAt: coords, button };
+  }
+
+  throw new Error('Remote coordinate clicking is supported on Windows.');
+}
+
+function resolveQuickDir(rawPath) {
+  const home = os.homedir();
+  const s = typeof rawPath === 'string' ? rawPath.trim() : '';
+  if (!s || s.toLowerCase() === 'home') return home;
+  const low = s.toLowerCase();
+  if (low === 'desktop') return path.join(home, 'Desktop');
+  if (low === 'downloads') return path.join(home, 'Downloads');
+  if (low === 'documents') return path.join(home, 'Documents');
+  if (low === 'pictures') return path.join(home, 'Pictures');
+  return path.resolve(s);
+}
+
+async function listDrives() {
+  if (PLATFORM === 'win32') {
+    const ps =
+      'Get-CimInstance -ClassName Win32_LogicalDisk -ErrorAction SilentlyContinue | Select-Object DeviceID, VolumeName, FreeSpace, Size | ConvertTo-Json -Compress';
+    try {
+      const out = await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+      if (out) {
+        const parsed = JSON.parse(out);
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        const entries = list
+          .filter((d) => d && d.DeviceID)
+          .map((d) => {
+            const dev = String(d.DeviceID).replace(/\\\\+$/, '');
+            const vol = d.VolumeName ? \` (\${String(d.VolumeName)})\` : '';
+            return {
+              name: \`\${dev}\\\\\${vol}\`,
+              path: \`\${dev}\\\\\`,
+              isDir: true,
+              sizeBytes: Number(d.Size || 0),
+            };
+          });
+        if (entries.length > 0) {
+          return { currentPath: 'Drives', parentPath: null, entries };
+        }
+      }
+    } catch {}
+    const fallback = [];
+    for (const letter of ['C', 'D', 'E', 'F', 'G']) {
+      const root = \`\${letter}:\\\\\`;
+      if (fs.existsSync(root)) {
+        fallback.push({ name: root, path: root, isDir: true, sizeBytes: 0 });
+      }
+    }
+    return { currentPath: 'Drives', parentPath: null, entries: fallback };
+  }
+  const entries = [
+    { name: '/ (Root)', path: '/', isDir: true, sizeBytes: 0 },
+    { name: 'Home', path: os.homedir(), isDir: true, sizeBytes: 0 },
+  ];
+  if (PLATFORM === 'darwin' && fs.existsSync('/Volumes')) {
+    entries.push({ name: 'Volumes', path: '/Volumes', isDir: true, sizeBytes: 0 });
+  }
+  return { currentPath: 'Drives', parentPath: null, entries };
+}
+
+async function listFiles(payload = {}) {
+  const rawDir = typeof payload.dirPath === 'string' ? payload.dirPath.trim().toLowerCase() : '';
+  if (rawDir === 'drives' || rawDir === 'roots') {
+    return listDrives();
+  }
+  const targetDir = resolveQuickDir(payload.dirPath);
+  const stat = fs.statSync(targetDir);
+  if (!stat.isDirectory()) {
+    throw new Error('Target path is not a directory.');
+  }
+  const dirents = fs.readdirSync(targetDir, { withFileTypes: true });
+  const entries = [];
+  for (const d of dirents) {
+    if (d.name.startsWith('$') || d.name === 'System Volume Information') continue;
+    const full = path.join(targetDir, d.name);
+    let sizeBytes = 0;
+    let isDir = d.isDirectory();
+    try {
+      if (!isDir) {
+        sizeBytes = fs.statSync(full).size;
+      }
+    } catch {}
+    entries.push({
+      name: d.name,
+      path: full,
+      isDir,
+      sizeBytes,
+    });
+    if (entries.length >= 200) break;
+  }
+  entries.sort((a, b) => {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+  const parentPath = path.dirname(targetDir);
+  return {
+    currentPath: targetDir,
+    parentPath: parentPath !== targetDir ? parentPath : 'drives',
+    entries,
+  };
+}
+
+async function readLaptopFile(payload = {}) {
+  const raw = typeof payload.filePath === 'string' ? payload.filePath.trim() : '';
+  if (!raw) throw new Error('File path is required.');
+  const target = path.resolve(raw);
+  if (!fs.existsSync(target)) throw new Error(\`File does not exist: \${target}\`);
+  const stat = fs.statSync(target);
+  if (stat.isDirectory()) throw new Error('Target path is a directory, not a file.');
+  const maxBytes = Math.max(1024, Math.min(128 * 1024, Number(payload.maxBytes || 65536)));
+  const fd = fs.openSync(target, 'r');
+  try {
+    const readLen = Math.min(stat.size, maxBytes);
+    const buf = Buffer.alloc(readLen);
+    fs.readSync(fd, buf, 0, readLen, 0);
+    const hasNull = buf.includes(0);
+    if (hasNull) {
+      throw new Error('Binary file cannot be previewed as text. Use Open Path to launch it.');
+    }
+    return {
+      filePath: target,
+      sizeBytes: stat.size,
+      truncated: stat.size > readLen,
+      content: buf.toString('utf8'),
+    };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+async function writeLaptopFile(payload = {}) {
+  const raw = typeof payload.filePath === 'string' ? payload.filePath.trim() : '';
+  if (!raw) throw new Error('File path is required.');
+  const content = typeof payload.content === 'string' ? payload.content : '';
+  if (content.length > 262144) throw new Error('Content exceeds 256KB write limit.');
+  const target = path.resolve(raw);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  if (payload.append === true) {
+    fs.appendFileSync(target, content, 'utf8');
+  } else {
+    fs.writeFileSync(target, content, 'utf8');
+  }
+  return {
+    filePath: target,
+    bytesWritten: Buffer.byteLength(content, 'utf8'),
+    appended: payload.append === true,
+  };
+}
+
+function runShellCommand(payload = {}) {
+  const command = typeof payload.command === 'string' ? payload.command.trim() : '';
+  if (!command) throw new Error('Command is required.');
+  if (command.length > 4000) throw new Error('Command exceeds 4000 characters.');
+  const cwd =
+    typeof payload.cwd === 'string' && payload.cwd.trim() && fs.existsSync(payload.cwd.trim())
+      ? payload.cwd.trim()
+      : os.homedir();
+
+  return new Promise((resolve, reject) => {
+    const cmd = PLATFORM === 'win32' ? 'powershell' : '/bin/sh';
+    const args =
+      PLATFORM === 'win32'
+        ? ['-NoProfile', '-NonInteractive', '-Command', command]
+        : ['-c', command];
+    execFile(
+      cmd,
+      args,
+      { cwd, windowsHide: true, timeout: 20000, maxBuffer: 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err && err.code === 'ENOENT') {
+          reject(new Error(err.message));
+          return;
+        }
+        resolve({
+          command,
+          cwd,
+          exitCode: typeof err?.code === 'number' ? err.code : err ? 1 : 0,
+          stdout: (stdout || '').trim().slice(0, 24000),
+          stderr: (stderr || '').trim().slice(0, 12000),
+        });
+      }
+    );
+  });
+}
+
+async function clipboardGet() {
+  if (PLATFORM === 'win32') {
+    const text = await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Raw']);
+    return { text };
+  }
+  if (PLATFORM === 'darwin') {
+    const text = await runExec('pbpaste', []);
+    return { text };
+  }
+  const text = await runExec('xclip', ['-o', '-selection', 'clipboard']);
+  return { text };
+}
+
+async function clipboardSet(payload = {}) {
+  const text = typeof payload.text === 'string' ? payload.text.slice(0, 32000) : '';
+  if (!text) throw new Error('Clipboard text is required.');
+  if (PLATFORM === 'win32') {
+    await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value $env:MYRA_CLIP_TEXT'], {
+      MYRA_CLIP_TEXT: text,
+    });
+    return { length: text.length };
+  }
+  throw new Error('Clipboard write via agent is supported on Windows.');
+}
+
+async function killProcess(payload = {}) {
+  const pid = Number(payload.pid);
+  const name = typeof payload.name === 'string' ? payload.name.trim().replace(/[^a-zA-Z0-9 ._-]/g, '') : '';
+  if (Number.isFinite(pid) && pid > 0) {
+    if (PLATFORM === 'win32') {
+      await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', \`Stop-Process -Id \${Math.round(pid)} -Force -ErrorAction Stop\`]);
+    } else {
+      process.kill(Math.round(pid), 'SIGTERM');
+    }
+    return { killedPid: Math.round(pid) };
+  }
+  if (name) {
+    if (PLATFORM === 'win32') {
+      await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Stop-Process -Name $env:MYRA_KILL_NAME -Force -ErrorAction Stop'], {
+        MYRA_KILL_NAME: name,
+      });
+    } else {
+      await runExec('pkill', ['-f', name]);
+    }
+    return { killedName: name };
+  }
+  throw new Error('Process PID or name is required.');
+}
+
+async function openPath(payload = {}) {
+  const raw = typeof payload.targetPath === 'string' ? payload.targetPath.trim() : '';
+  if (!raw) throw new Error('File or folder path is required.');
+  const target = path.resolve(raw);
+  if (!fs.existsSync(target)) {
+    throw new Error(\`Path does not exist: \${target}\`);
+  }
+  if (PLATFORM === 'win32') {
+    await runExec(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:MYRA_OPEN_PATH'],
+      { MYRA_OPEN_PATH: target }
+    );
+  } else if (PLATFORM === 'darwin') {
+    await runExec('open', [target]);
+  } else {
+    await runExec('xdg-open', [target]);
+  }
+  return { openedPath: target };
+}
+
+async function listProcesses() {
+  if (PLATFORM === 'win32') {
+    const ps =
+      'Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | Select-Object -First 35 @{n="pid";e={$_.Id}},@{n="name";e={$_.ProcessName}},@{n="title";e={$_.MainWindowTitle}} | ConvertTo-Json -Compress';
+    const out = await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+    if (!out) return { processes: [] };
+    const parsed = JSON.parse(out);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return { processes: list };
+  }
+  return { processes: [] };
+}
+
+async function openMyraChrome(payload = {}) {
+  const profileDir = path.join(os.homedir(), 'MYRA-Chrome-Profile');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const rawUrl = typeof payload.url === 'string' ? payload.url.trim() : 'https://www.google.com';
+  const parsed = new URL(/^https?:\\/\\//i.test(rawUrl) ? rawUrl : \`https://\${rawUrl}\`);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Only http and https URLs are permitted.');
+  }
+  const safeUrl = parsed.toString();
+  const appMode = payload.appMode === true;
+
+  if (PLATFORM === 'win32') {
+    const ps = [
+      '$args = @("--user-data-dir=" + $env:MYRA_CHROME_DIR, "--no-first-run");',
+      'if ($env:MYRA_CHROME_APP -eq "1") { $args += ("--app=" + $env:MYRA_CHROME_URL) } else { $args += $env:MYRA_CHROME_URL };',
+      'try { Start-Process "chrome.exe" -ArgumentList $args -ErrorAction Stop } catch { Start-Process "msedge.exe" -ArgumentList $args }',
+    ].join(' ');
+    await runExec('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      MYRA_CHROME_DIR: profileDir,
+      MYRA_CHROME_URL: safeUrl,
+      MYRA_CHROME_APP: appMode ? '1' : '0',
+    });
+    return { profileDir, openedUrl: safeUrl, appMode };
+  }
+  await openUrl(safeUrl);
+  return { profileDir, openedUrl: safeUrl, appMode };
+}
+
 async function executeAction(action, payload = {}) {
   if (action === 'open_app') return openApp(payload.appName);
   if (action === 'open_url') return openUrl(payload.url);
@@ -915,9 +1335,22 @@ async function executeAction(action, payload = {}) {
   if (action === 'type_text') return typeText(payload);
   if (action === 'press_hotkey') return pressHotkey(payload);
   if (action === 'mouse_action') return mouseAction(payload);
+  if (action === 'mouse_move_click') return mouseMoveClick(payload);
   if (action === 'brightness_control') return brightnessControl(payload);
   if (action === 'power_control') return powerControl(payload);
   if (action === 'take_screenshot') return takeScreenshot();
+  if (action === 'capture_screen') return captureScreenBase64();
+  if (action === 'list_drives') return listDrives();
+  if (action === 'list_files') return listFiles(payload);
+  if (action === 'read_file') return readLaptopFile(payload);
+  if (action === 'write_file') return writeLaptopFile(payload);
+  if (action === 'open_path') return openPath(payload);
+  if (action === 'list_processes') return listProcesses();
+  if (action === 'kill_process') return killProcess(payload);
+  if (action === 'run_shell') return runShellCommand(payload);
+  if (action === 'clipboard_get') return clipboardGet();
+  if (action === 'clipboard_set') return clipboardSet(payload);
+  if (action === 'open_myra_chrome') return openMyraChrome(payload);
   throw new Error(\`Unknown action: \${action}\`);
 }
 
@@ -1148,27 +1581,14 @@ const server = http.createServer(async (req, res) => {
       sendJson(req, res, 200, {
         ok: true,
         service: 'myra-laptop-companion',
-        version: '3.0.0',
-        capabilities: [
-          'open_app',
-          'open_url',
-          'media_control',
-          'window_control',
-          'send_whatsapp',
-          'system_info',
-          'type_text',
-          'press_hotkey',
-          'mouse_action',
-          'brightness_control',
-          'power_control',
-          'take_screenshot',
-          'run_workflow',
-        ],
+        version: AGENT_VERSION,
+        capabilities: CAPABILITIES,
         host: HOST,
         port: PORT,
         hostname: os.hostname(),
         platform: PLATFORM,
         nodeVersion: process.version,
+        relayConnected: Boolean(RELAY_ORIGIN && PAIR_KEY),
       });
       return;
     }
@@ -1177,7 +1597,7 @@ const server = http.createServer(async (req, res) => {
       let body = '';
       req.on('data', (chunk) => {
         body += chunk;
-        if (body.length > 64 * 1024) req.destroy();
+        if (body.length > 256 * 1024) req.destroy();
       });
       req.on('end', async () => {
         try {
@@ -1207,6 +1627,65 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+async function startCloudRelayLoop() {
+  if (!RELAY_ORIGIN || !PAIR_KEY || typeof fetch !== 'function') {
+    return;
+  }
+  let announced = false;
+  const pollQs = new URLSearchParams({
+    pair: PAIR_KEY,
+    hostname: os.hostname(),
+    platform: PLATFORM,
+    version: AGENT_VERSION,
+    capabilities: CAPABILITIES.join(','),
+  }).toString();
+
+  while (true) {
+    try {
+      const res = await fetch(\`\${RELAY_ORIGIN}/api/laptop-relay/poll?\${pollQs}\`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!res.ok) {
+        await sleepMs(2500);
+        continue;
+      }
+      if (!announced) {
+        announced = true;
+        console.log(\`[MYRA Relay] Connected to \${RELAY_ORIGIN} (Pair: \${PAIR_KEY.slice(0, 6)}...)\`);
+      }
+      const data = await res.json();
+      if (data && data.job && data.job.jobId && data.job.action) {
+        const { jobId, action, payload } = data.job;
+        let out;
+        try {
+          const result =
+            action === 'run_workflow'
+              ? await runWorkflow(payload || {})
+              : await executeAction(action, payload || {});
+          out = { pairKey: PAIR_KEY, jobId, ok: true, result };
+        } catch (err) {
+          out = {
+            pairKey: PAIR_KEY,
+            jobId,
+            ok: false,
+            error: err instanceof Error ? err.message : 'Action failed',
+          };
+        }
+        await fetch(\`\${RELAY_ORIGIN}/api/laptop-relay/result\`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(out),
+          signal: AbortSignal.timeout(10000),
+        }).catch(() => {});
+      }
+    } catch {
+      announced = false;
+      await sleepMs(2500);
+    }
+  }
+}
+
 server.on('error', (err) => {
   if (err && err.code === 'EADDRINUSE') {
     console.error(
@@ -1223,9 +1702,14 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(\`MYRA Laptop Companion listening on http://\${HOST}:\${PORT}\`);
-  console.log(\`Health check: http://\${HOST}:\${PORT}/health\`);
+  console.log(\`MYRA Laptop Companion v\${AGENT_VERSION} listening on http://\${HOST}:\${PORT}\`);
   console.log(\`Host: \${os.hostname()} (\${PLATFORM}) · Node \${process.version}\`);
+  if (RELAY_ORIGIN && PAIR_KEY) {
+    console.log(\`Cloud Relay enabled -> \${RELAY_ORIGIN} (works from mobile & iframes)\`);
+    void startCloudRelayLoop();
+  } else {
+    console.log('Tip: Pass --relay <URL> --pair <KEY> or re-download from MYRA for iframe & mobile relay.');
+  }
   console.log('Press Ctrl+C to stop.');
 });
 `;

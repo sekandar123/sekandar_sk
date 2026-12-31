@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
+import { safeParseJsonBody } from '../utils/safeFetchJson';
 import {
   AudioLines,
+  CheckCircle2,
   Gauge,
   Loader2,
   Play,
+  RefreshCw,
   RotateCcw,
   Sliders,
+  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -14,8 +18,13 @@ import {
 import {
   ELEVENLABS_LEGACY_VOICE_ID,
   ELEVENLABS_MYRA_VOICE_ID,
+  ELEVENLABS_SWEET_PRESETS,
+  GEMINI_CURATED_FEMALE_VOICES,
   isElevenLabsVoiceName,
+  type ElevenLabsAccountStatus,
+  type GeminiVoiceCatalogItem,
   type PersonalitySettings,
+  type PreferredLanguage,
   type VoiceName,
   type VoiceToneProfile,
 } from '../types/assistant';
@@ -27,10 +36,12 @@ interface VoiceSettingsPanelProps {
   isLive: boolean;
   elevenLabsReady: boolean;
   elevenLabsError: string | null;
+  elevenLabsStatus: ElevenLabsAccountStatus | null;
   accentTextClass: string;
   onChange: (partial: Partial<PersonalitySettings>) => void;
   onToggleSpeakerMute: () => void;
-  onPreviewVoice: () => Promise<void>;
+  onPreviewVoice: (lang?: PreferredLanguage) => Promise<void>;
+  onRefreshElevenLabs: () => Promise<unknown>;
   onStopSpeaking: () => void;
   onResetVoice: () => void;
   onClose: () => void;
@@ -41,21 +52,25 @@ const VOICE_PROFILES: Array<{
   label: string;
   character: string;
 }> = [
+  ...ELEVENLABS_SWEET_PRESETS.slice(0, 2).map((v) => ({
+    id: v.id,
+    label: v.name,
+    character: v.hint,
+  })),
   {
     id: ELEVENLABS_MYRA_VOICE_ID,
-    label: 'Myra ElevenLabs',
-    character: `Custom ID: ${ELEVENLABS_MYRA_VOICE_ID}`,
+    label: 'Myra Custom ID',
+    character: `Paid/Library ID: ${ELEVENLABS_MYRA_VOICE_ID}`,
   },
   {
     id: ELEVENLABS_LEGACY_VOICE_ID,
-    label: 'Myra Classic',
-    character: `Custom ID: ${ELEVENLABS_LEGACY_VOICE_ID}`,
+    label: 'Myra Classic ID',
+    character: `Paid/Library ID: ${ELEVENLABS_LEGACY_VOICE_ID}`,
   },
-  { id: 'Zephyr', label: 'Zephyr', character: 'Smooth Female · Gemini' },
-  { id: 'Kore', label: 'Kore', character: 'Clear Studio Female' },
-  { id: 'Charon', label: 'Charon', character: 'Calm Lower Register' },
-  { id: 'Puck', label: 'Puck', character: 'Crisp & Energetic' },
-  { id: 'Fenrir', label: 'Fenrir', character: 'Steady Narrative' },
+  { id: 'Zephyr', label: 'Zephyr', character: 'Smooth Female · Gemini 4 Live' },
+  { id: 'Kore', label: 'Kore', character: 'Clear Studio Female · Gemini 4' },
+  { id: 'Aoede', label: 'Aoede', character: 'Warm Melodic · Gemini 4 Live' },
+  { id: 'Leda', label: 'Leda', character: 'Soft & Caring · Gemini 4 Live' },
 ];
 
 const TONE_STYLES: Array<{
@@ -80,8 +95,8 @@ const TONE_STYLES: Array<{
   },
   {
     id: 'warm-companion',
-    label: 'Warm Companion',
-    description: 'Friendly conversational flow with gentler emotional lift',
+    label: 'Sweet & Emotional',
+    description: 'Soft, gentle, careful & affectionate emotional delivery',
   },
 ];
 
@@ -108,19 +123,54 @@ export function VoiceSettingsPanel({
   isLive,
   elevenLabsReady,
   elevenLabsError,
+  elevenLabsStatus,
   accentTextClass,
   onChange,
   onToggleSpeakerMute,
   onPreviewVoice,
+  onRefreshElevenLabs,
   onStopSpeaking,
   onResetVoice,
   onClose,
 }: VoiceSettingsPanelProps) {
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [refreshBusy, setRefreshBusy] = useState(false);
+  const [previewLang, setPreviewLang] = useState<PreferredLanguage>(
+    settings.preferredLanguage === 'auto' ? 'hi' : settings.preferredLanguage
+  );
+  const [geminiVoices, setGeminiVoices] = useState<GeminiVoiceCatalogItem[]>(() =>
+    GEMINI_CURATED_FEMALE_VOICES.map((v) => ({ ...v }))
+  );
+  const [geminiCatalogBusy, setGeminiCatalogBusy] = useState(false);
   const [customVoiceInput, setCustomVoiceInput] = useState(
     isElevenLabsVoiceName(settings.voiceName) ? settings.voiceName : ''
   );
   const [customVoiceHint, setCustomVoiceHint] = useState<string | null>(null);
+
+  const loadGeminiCatalog = async (forceRefresh = false) => {
+    setGeminiCatalogBusy(true);
+    try {
+      const res = await fetch(
+        `/api/voices/catalog${forceRefresh ? '?refresh=1' : ''}`
+      );
+      if (!res.ok) return;
+      const data = await safeParseJsonBody<{
+        ok?: boolean;
+        voices?: GeminiVoiceCatalogItem[];
+      }>(res);
+      if (data?.ok && Array.isArray(data.voices) && data.voices.length > 0) {
+        setGeminiVoices(data.voices);
+      }
+    } catch {
+      // Keep curated defaults
+    } finally {
+      setGeminiCatalogBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadGeminiCatalog(false);
+  }, []);
 
   useEffect(() => {
     if (isElevenLabsVoiceName(settings.voiceName)) {
@@ -141,6 +191,9 @@ export function VoiceSettingsPanel({
   const pitchPct = ((settings.voicePitch - 0.75) / 0.5) * 100;
   const ratePct = ((settings.voiceSpeed - 0.75) / 0.6) * 100;
   const displayVolume = isSpeakerMuted ? 0 : settings.outputVolume;
+  const activeQualityMode = settings.ttsQualityMode ?? 'expressive';
+  const clarityBoostOn = settings.voiceStudioClarity !== false;
+  const usingElevenLabs = isElevenLabsVoiceName(settings.voiceName);
 
   return (
     <div
@@ -163,7 +216,7 @@ export function VoiceSettingsPanel({
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              Tune pitch, speaking rate &amp; AI voice profile
+              Gemini 4 Live · 3.8 TTS · Studio Mastering EQ
             </p>
           </div>
           <button
@@ -177,6 +230,78 @@ export function VoiceSettingsPanel({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+          {/* Active Engine & Audio Mastering Upgrade */}
+          <section className="rounded-2xl border border-cyan-400/25 bg-[#0d1222] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className={`h-4 w-4 shrink-0 ${accentTextClass}`} />
+                <div className="min-w-0">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-white">
+                    Voice Engine Upgrade
+                  </h3>
+                  <p className="truncate text-[10px] text-slate-400">
+                    {usingElevenLabs
+                      ? 'ElevenLabs Multilingual v2 (Gemini 3.8 fallback)'
+                      : activeQualityMode === 'expressive'
+                        ? 'Gemini 4 Live · 3.8 Flash TTS (Studio)'
+                        : 'Gemini 4 Live · 3.8 Flash-Lite TTS (Fast)'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={clarityBoostOn}
+                onClick={() => onChange({ voiceStudioClarity: !clarityBoostOn })}
+                className={`min-h-[30px] shrink-0 rounded-xl border px-2.5 text-[10px] font-semibold transition-colors ${
+                  clarityBoostOn
+                    ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-100'
+                    : 'border-white/15 bg-white/[0.04] text-slate-300'
+                }`}
+              >
+                {clarityBoostOn ? 'Clarity EQ ON' : 'EQ Flat'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  {
+                    id: 'expressive',
+                    label: 'Expressive Studio',
+                    hint: 'Richer emotion · 3.8 Flash TTS',
+                  },
+                  {
+                    id: 'fast',
+                    label: 'Ultra-Fast',
+                    hint: 'Lowest latency · 3.8 Lite TTS',
+                  },
+                ] as const
+              ).map((mode) => {
+                const selected = activeQualityMode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => onChange({ ttsQualityMode: mode.id })}
+                    className={`flex min-h-[44px] flex-col items-start justify-center rounded-xl border px-3 py-2 text-left transition-colors ${
+                      selected
+                        ? 'border-purple-400/55 bg-purple-500/18 text-white'
+                        : 'border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/20'
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold">{mode.label}</span>
+                    <span className="text-[10px] text-slate-400">{mode.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[10px] leading-relaxed text-slate-400">
+              Studio EQ applies an 85 Hz de-rumble high-pass, silky warmth shelf, and vocal air clarity for cleaner phone and speaker playback.
+            </p>
+          </section>
+
           {/* Voice Profile Selection */}
           <section className="rounded-2xl border border-white/10 bg-[#0d1222] p-4">
             <div className="flex items-center justify-between gap-2">
@@ -251,22 +376,122 @@ export function VoiceSettingsPanel({
               </p>
             )}
             {isElevenLabsVoiceName(settings.voiceName) && (
-              <p
-                className={`mt-2.5 text-[11px] leading-relaxed ${
-                  elevenLabsError
-                    ? 'text-amber-300'
-                    : elevenLabsReady
-                      ? 'text-emerald-300'
-                      : 'text-amber-300'
-                }`}
-              >
-                {elevenLabsError
-                  ? `ElevenLabs (${settings.voiceName}): ${elevenLabsError} (Zephyr fallback active).`
-                  : elevenLabsReady
-                    ? `ElevenLabs voice ${settings.voiceName} is active for MYRA replies.`
-                    : `Voice ID ${settings.voiceName} selected. Add ELEVENLABS_API_KEY in AI Studio Secrets to synthesize with ElevenLabs (Zephyr fallback active until configured).`}
-              </p>
+              <div className="mt-3 space-y-2.5 rounded-xl border border-white/10 bg-[#050711] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                    {elevenLabsReady ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                    )}
+                    <span
+                      className={
+                        elevenLabsReady ? 'text-emerald-300' : 'text-amber-300'
+                      }
+                    >
+                      {elevenLabsStatus?.valid
+                        ? `ElevenLabs ${elevenLabsStatus.tier ?? 'API'} Connected`
+                        : elevenLabsReady
+                          ? 'ElevenLabs Ready'
+                          : 'ElevenLabs Key Check'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={refreshBusy}
+                    onClick={() => {
+                      setRefreshBusy(true);
+                      void onRefreshElevenLabs().finally(() =>
+                        setRefreshBusy(false)
+                      );
+                    }}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 text-[10px] font-medium text-slate-200 transition-colors hover:border-cyan-400/40 hover:text-white disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${refreshBusy ? 'animate-spin' : ''}`}
+                    />
+                    <span>{refreshBusy ? 'Checking...' : 'Refresh Status'}</span>
+                  </button>
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-slate-300">
+                  {elevenLabsError
+                    ? `ElevenLabs notice: ${elevenLabsError}`
+                    : elevenLabsStatus?.statusMessage ||
+                      (elevenLabsReady
+                        ? `ElevenLabs voice ${settings.voiceName} is active for MYRA replies.`
+                        : 'Update ELEVENLABS_API_KEY in AI Studio Settings > Secrets, then click Refresh Status.')}
+                </p>
+
+                {elevenLabsStatus && elevenLabsStatus.voices.length > 0 && (
+                  <div className="border-t border-white/10 pt-2">
+                    <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Available Account Female Voices
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {elevenLabsStatus.voices.slice(0, 8).map((v) => {
+                        const active = settings.voiceName === v.voiceId;
+                        return (
+                          <button
+                            key={v.voiceId}
+                            type="button"
+                            onClick={() => onChange({ voiceName: v.voiceId })}
+                            title={v.description || v.category}
+                            className={`rounded-lg border px-2 py-1 text-[10px] font-medium transition-colors whitespace-nowrap ${
+                              active
+                                ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100'
+                                : 'border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/25 hover:text-white'
+                            }`}
+                          >
+                            {v.name}
+                            {v.category !== 'premade' ? ' ★' : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
+
+            <div className="mt-3 space-y-2 rounded-xl border border-white/10 bg-[#050711] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Gemini 4 Live Voice Library
+                </p>
+                <button
+                  type="button"
+                  disabled={geminiCatalogBusy}
+                  onClick={() => void loadGeminiCatalog(true)}
+                  className="inline-flex min-h-[26px] items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 text-[10px] font-medium text-slate-300 transition-colors hover:border-cyan-400/40 hover:text-white disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${geminiCatalogBusy ? 'animate-spin' : ''}`}
+                  />
+                  <span>Sync Voices</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {geminiVoices.slice(0, 14).map((v) => {
+                  const active = settings.voiceName === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => onChange({ voiceName: v.id })}
+                      title={v.description || v.accent || v.id}
+                      className={`rounded-lg border px-2 py-1 text-[10px] font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'border-purple-400/60 bg-purple-500/20 text-purple-100'
+                          : 'border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {v.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </section>
 
           {/* Tone & Delivery Style */}
@@ -436,52 +661,84 @@ export function VoiceSettingsPanel({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between gap-2 border-t border-white/10 px-5 py-4">
-          <button
-            type="button"
-            onClick={onResetVoice}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset</span>
-          </button>
+        <div className="space-y-2.5 border-t border-white/10 px-5 py-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+              Preview Language
+            </span>
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'en', label: 'EN' },
+                  { id: 'hi', label: 'हिन्दी' },
+                  { id: 'bn', label: 'বাংলা' },
+                ] as const
+              ).map((lang) => (
+                <button
+                  key={lang.id}
+                  type="button"
+                  onClick={() => setPreviewLang(lang.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-[10px] font-medium transition-colors ${
+                    previewLang === lang.id
+                      ? 'border-cyan-400/55 bg-cyan-500/20 text-cyan-100'
+                      : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {lang.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-          <div className="flex items-center gap-2">
-            {isSpeaking ? (
-              <button
-                type="button"
-                onClick={onStopSpeaking}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/20 px-3.5 text-xs font-medium text-amber-100 transition-colors hover:bg-amber-500/30 whitespace-nowrap"
-              >
-                <Square className="h-3.5 w-3.5 fill-current" />
-                <span>Stop</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={previewBusy}
-                onClick={() => {
-                  setPreviewBusy(true);
-                  void onPreviewVoice().finally(() => setPreviewBusy(false));
-                }}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-purple-400/40 bg-purple-500/20 px-3.5 text-xs font-medium text-purple-100 transition-colors hover:bg-purple-500/30 disabled:opacity-60 whitespace-nowrap"
-              >
-                {previewBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                )}
-                <span>{previewBusy ? 'Loading...' : 'Test Voice'}</span>
-              </button>
-            )}
-
+          <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={onClose}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-cyan-400/35 bg-cyan-500/20 px-4 text-xs font-medium text-cyan-100 transition-colors hover:bg-cyan-500/30 whitespace-nowrap"
+              onClick={onResetVoice}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap"
             >
-              Done
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset</span>
             </button>
+
+            <div className="flex items-center gap-2">
+              {isSpeaking ? (
+                <button
+                  type="button"
+                  onClick={onStopSpeaking}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/20 px-3.5 text-xs font-medium text-amber-100 transition-colors hover:bg-amber-500/30 whitespace-nowrap"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={previewBusy}
+                  onClick={() => {
+                    setPreviewBusy(true);
+                    void onPreviewVoice(previewLang).finally(() =>
+                      setPreviewBusy(false)
+                    );
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-purple-400/40 bg-purple-500/20 px-3.5 text-xs font-medium text-purple-100 transition-colors hover:bg-purple-500/30 disabled:opacity-60 whitespace-nowrap"
+                >
+                  {previewBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                  )}
+                  <span>{previewBusy ? 'Loading...' : 'Test Voice'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-cyan-400/35 bg-cyan-500/20 px-4 text-xs font-medium text-cyan-100 transition-colors hover:bg-cyan-500/30 whitespace-nowrap"
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       </aside>

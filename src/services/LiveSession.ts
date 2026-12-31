@@ -1,4 +1,5 @@
 import type {
+  CharacterAlignment,
   ConnectionStatus,
   LiveFunctionCall,
   LiveFunctionResponse,
@@ -11,7 +12,11 @@ export interface LiveSessionHandlers {
   onStatusChange: (status: ConnectionStatus) => void;
   onSessionReady: () => void;
   onAudio: (base64Pcm: string) => void;
-  onElevenLabsAudio?: (base64Audio: string, text?: string) => void;
+  onElevenLabsAudio?: (
+    base64Audio: string,
+    text?: string,
+    alignment?: CharacterAlignment
+  ) => void;
   onVoiceNotice?: (message: string) => void;
   onInputTranscription?: (text: string, finished: boolean) => void;
   onOutputTranscription?: (text: string, finished: boolean) => void;
@@ -47,6 +52,8 @@ export class LiveSession {
     voiceToneProfile?: VoiceToneProfile;
     voicePitch?: number;
     voiceSpeed?: number;
+    voiceLockActive?: boolean;
+    emotion?: string;
   }): Promise<void> {
     if (this.ws && (this.status === 'connected' || this.status === 'connecting')) {
       return Promise.resolve();
@@ -65,6 +72,12 @@ export class LiveSession {
     }
     if (options?.voiceSpeed !== undefined) {
       params.set('rate', String(options.voiceSpeed));
+    }
+    if (options?.voiceLockActive) {
+      params.set('voiceLock', '1');
+    }
+    if (options?.emotion) {
+      params.set('emotion', options.emotion);
     }
     const query = params.toString();
     const wsUrl = `${protocol}//${window.location.host}/live${query ? `?${query}` : ''}`;
@@ -110,9 +123,22 @@ export class LiveSession {
             break;
           case 'elevenlabsAudio':
             if (typeof payload.data === 'string') {
+              const rawAlign = payload.alignment as Record<string, unknown> | undefined;
+              const alignment: CharacterAlignment | undefined =
+                rawAlign &&
+                Array.isArray(rawAlign.characters) &&
+                Array.isArray(rawAlign.characterStartTimesSeconds) &&
+                Array.isArray(rawAlign.characterEndTimesSeconds)
+                  ? {
+                      characters: rawAlign.characters as string[],
+                      characterStartTimesSeconds: rawAlign.characterStartTimesSeconds as number[],
+                      characterEndTimesSeconds: rawAlign.characterEndTimesSeconds as number[],
+                    }
+                  : undefined;
               this.handlers.onElevenLabsAudio?.(
                 payload.data,
-                typeof payload.text === 'string' ? payload.text : undefined
+                typeof payload.text === 'string' ? payload.text : undefined,
+                alignment
               );
             }
             break;
@@ -219,6 +245,12 @@ export class LiveSession {
     }
   }
 
+  sendActiveAgentContext(agentId: string): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(JSON.stringify({ type: 'activeAgentContext', agentId }));
+    }
+  }
+
   sendVideoFrame(base64Jpeg: string, mimeType = 'image/jpeg'): void {
     if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
       this.ws.send(
@@ -236,6 +268,22 @@ export class LiveSession {
   sendCameraContext(active: boolean): void {
     if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
       this.ws.send(JSON.stringify({ type: 'cameraContext', active }));
+    }
+  }
+
+  sendCameraPresenceDetected(reentered: boolean): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(
+        JSON.stringify({ type: 'cameraPresenceDetected', reentered })
+      );
+    }
+  }
+
+  sendMemoryConsentContext(enabled: boolean): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(
+        JSON.stringify({ type: 'memoryConsentContext', enabled })
+      );
     }
   }
 
@@ -329,12 +377,24 @@ export class LiveSession {
     voiceToneProfile: VoiceToneProfile;
     voicePitch: number;
     voiceSpeed: number;
+    emotion?: string;
   }): void {
     if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
       this.ws.send(
         JSON.stringify({
           type: 'voiceCalibration',
           ...calibration,
+        })
+      );
+    }
+  }
+
+  sendEmotionState(emotion: string): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(
+        JSON.stringify({
+          type: 'emotionState',
+          emotion,
         })
       );
     }
@@ -363,6 +423,34 @@ export class LiveSession {
         JSON.stringify({
           type: 'whatsappContactsContext',
           contacts,
+        })
+      );
+    }
+  }
+
+  sendVoiceLockContext(active: boolean): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(JSON.stringify({ type: 'voiceLockContext', active }));
+    }
+  }
+
+  sendMemoryContext(summary: string): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(JSON.stringify({ type: 'memoryContext', summary }));
+    }
+  }
+
+  sendWhatsAppIncomingNotice(event: {
+    senderName: string;
+    text: string;
+    autoReplied: boolean;
+    replyText: string | null;
+  }): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status === 'connected') {
+      this.ws.send(
+        JSON.stringify({
+          type: 'whatsappIncomingAlert',
+          event,
         })
       );
     }

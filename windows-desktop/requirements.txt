@@ -1,0 +1,5 @@
+# Lightweight dependencies for Windows 10 64-bit (8GB RAM) MYRA Clap-to-Wake
+sounddevice>=0.4.6,<0.6
+numpy>=1.26.0,<3.0
+pystray>=0.19.5,<0.21
+Pillow>=10.2.0,<12.0

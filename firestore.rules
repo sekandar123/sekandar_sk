@@ -1,0 +1,503 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Strict verified owner email gate: nobody else can access private MYRA memories, brains, or device controls.
+    function isMyraOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'sekandarsk316@gmail.com';
+    }
+
+    function isVerifiedOwner(userId) {
+      return isMyraOwner()
+        && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBrainId(brainId) {
+      return brainId in ['myra', 'friday', 'jarvis', 'ultron', 'venom'];
+    }
+
+    function isValidKey(key) {
+      return key is string && key.size() >= 2 && key.size() <= 80 && key.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMemoryCategory(category) {
+      return category in [
+        'personal_info',
+        'food',
+        'clothing',
+        'colors',
+        'hobbies',
+        'communication',
+        'routine',
+        'dates',
+        'goals',
+        'conversation'
+      ];
+    }
+
+    function isValidMemoryEntry(data, userId, memoryId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'category', 'key', 'title', 'value', 'summary',
+          'polarity', 'language', 'tags', 'source', 'confidence', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'category', 'key', 'title', 'value', 'summary',
+          'polarity', 'language', 'tags', 'source', 'confidence', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == memoryId
+        && data.id.size() <= 64
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && isValidMemoryCategory(data.category)
+        && isValidKey(data.key)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.value is string && data.value.size() >= 1 && data.value.size() <= 600
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 700
+        && data.polarity in ['like', 'dislike', 'neutral', 'goal', 'fact']
+        && data.language in ['English', 'Bengali', 'Hindi']
+        && data.tags is list && data.tags.size() <= 8
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        && data.source in ['voice', 'chat', 'manual', 'summary']
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBrainMemory(data, userId, brainId, memoryId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'agentId', 'memoryType', 'category', 'title', 'content',
+          'summary', 'tags', 'language', 'importance', 'source', 'visibility',
+          'retrievalCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'agentId', 'memoryType', 'category', 'title', 'content',
+          'summary', 'tags', 'language', 'importance', 'source', 'visibility',
+          'retrievalCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == memoryId && data.id.size() <= 80
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidBrainId(data.agentId) && data.agentId == brainId
+        && data.memoryType in ['long_term', 'preference', 'project', 'coding', 'important_chat']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.tags is list && data.tags.size() <= 8
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        && data.language in ['English', 'Bengali', 'Hindi']
+        && data.importance is number && data.importance >= 1 && data.importance <= 5
+        && data.source in ['manual', 'chat', 'voice', 'import', 'migration', 'shared', 'learning']
+        && data.visibility in ['private', 'shareable']
+        && data.retrievalCount is number && data.retrievalCount >= 0
+        && data.createdAt is number && data.updatedAt is number;
+    }
+
+    function isValidBrainConversation(data, userId, brainId, msgId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'agentId', 'role', 'text', 'language', 'isImportant', 'sessionId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'agentId', 'role', 'text', 'language', 'isImportant', 'sessionId', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == msgId && data.id.size() <= 80
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidBrainId(data.agentId) && data.agentId == brainId
+        && data.role in ['user', 'agent', 'system']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.language in ['English', 'Bengali', 'Hindi']
+        && data.isImportant is bool
+        && data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 80
+        && data.createdAt is number;
+    }
+
+    function isValidBrainAudit(data, userId, brainId, logId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'agentId', 'action', 'targetType', 'targetId', 'summary', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'agentId', 'action', 'targetType', 'targetId', 'summary', 'timestamp'
+        ])
+        && isValidId(data.id) && data.id == logId && data.id.size() <= 80
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidBrainId(data.agentId) && data.agentId == brainId
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 32
+        && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 32
+        && data.targetId is string && data.targetId.size() <= 80
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300
+        && data.timestamp is number;
+    }
+
+    function isValidBrainShareRequest(data, userId, brainId, reqId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'fromAgent', 'toAgent', 'memoryId', 'memoryTitle', 'reason', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'fromAgent', 'toAgent', 'memoryId', 'memoryTitle', 'reason', 'status', 'createdAt', 'resolvedAt'
+        ])
+        && isValidId(data.id) && data.id == reqId && data.id.size() <= 80
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidBrainId(data.fromAgent) && isValidBrainId(data.toAgent)
+        && data.toAgent == brainId
+        && data.memoryId is string && data.memoryId.size() >= 1 && data.memoryId.size() <= 80
+        && data.memoryTitle is string && data.memoryTitle.size() >= 1 && data.memoryTitle.size() <= 140
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 300
+        && data.status in ['pending', 'approved', 'denied', 'revoked']
+        && data.createdAt is number;
+    }
+
+    function isValidBrainConfig(data, userId, brainId) {
+      return data.keys().hasAll([
+          'ownerUid', 'agentId', 'autoCapture', 'maxContextItems', 'retentionDays',
+          'requireShareConfirmation', 'allowExport', 'allowedShareTargets', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'agentId', 'autoCapture', 'maxContextItems', 'retentionDays',
+          'requireShareConfirmation', 'allowExport', 'allowedShareTargets', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidBrainId(data.agentId) && data.agentId == brainId
+        && data.autoCapture is bool
+        && data.maxContextItems is number && data.maxContextItems >= 1 && data.maxContextItems <= 50
+        && data.retentionDays is number && data.retentionDays >= 1 && data.retentionDays <= 3650
+        && data.requireShareConfirmation is bool
+        && data.allowExport is bool
+        && data.allowedShareTargets is list && data.allowedShareTargets.size() <= 5
+        && data.updatedAt is number;
+    }
+
+    function isValidWorkingMemory(data, userId, brainId, itemId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'agentId', 'kind', 'title', 'content', 'pinned',
+          'sessionId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'agentId', 'kind', 'title', 'content', 'pinned',
+          'sessionId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == itemId && data.id.size() <= 80
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidBrainId(data.agentId) && data.agentId == brainId
+        && data.kind in ['goal', 'note', 'task', 'context']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 1000
+        && data.pinned is bool
+        && data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 80
+        && data.createdAt is number && data.updatedAt is number;
+    }
+
+    function isValidLearningCandidate(data, userId, brainId, candidateId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'agentId', 'title', 'lesson', 'memoryType', 'category',
+          'tags', 'language', 'sourceKind', 'sourceNote', 'relatedMemoryIds',
+          'confidenceNote', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'agentId', 'title', 'lesson', 'memoryType', 'category',
+          'tags', 'language', 'sourceKind', 'sourceNote', 'relatedMemoryIds',
+          'confidenceNote', 'status', 'promotedMemoryId', 'createdAt', 'resolvedAt'
+        ])
+        && isValidId(data.id) && data.id == candidateId && data.id.size() <= 80
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidBrainId(data.agentId) && data.agentId == brainId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.lesson is string && data.lesson.size() >= 1 && data.lesson.size() <= 1200
+        && data.memoryType in ['long_term', 'preference', 'project', 'coding', 'important_chat']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.tags is list && data.tags.size() <= 8
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        && data.language in ['English', 'Bengali', 'Hindi']
+        && data.sourceKind in ['feedback_positive', 'feedback_correction', 'task_outcome', 'agent_proposal']
+        && data.sourceNote is string && data.sourceNote.size() <= 300
+        && data.relatedMemoryIds is list && data.relatedMemoryIds.size() <= 8
+        && data.confidenceNote is string && data.confidenceNote.size() <= 200
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is number;
+    }
+
+    function isValidCognitiveTrace(data, userId, brainId, traceId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'agentId', 'inputPreview', 'modality', 'language',
+          'attentionPriority', 'attentionScore', 'attentionRationale', 'extractedEntities',
+          'retrievedMemoryIds', 'retrievedCount', 'workingMemoryCount', 'reasoningSummary',
+          'alternativesConsidered', 'planSteps', 'decisionOutcome', 'decisionReason',
+          'selfMonitoringFlags', 'uncertaintyNote', 'durationMs', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'agentId', 'inputPreview', 'modality', 'language',
+          'attentionPriority', 'attentionScore', 'attentionRationale', 'extractedEntities',
+          'retrievedMemoryIds', 'retrievedCount', 'workingMemoryCount', 'reasoningSummary',
+          'alternativesConsidered', 'planSteps', 'decisionOutcome', 'decisionReason',
+          'selfMonitoringFlags', 'uncertaintyNote', 'durationMs', 'error', 'timestamp'
+        ])
+        && isValidId(data.id) && data.id == traceId && data.id.size() <= 80
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidBrainId(data.agentId) && data.agentId == brainId
+        && data.inputPreview is string && data.inputPreview.size() >= 1 && data.inputPreview.size() <= 240
+        && data.modality in ['text', 'voice', 'image', 'multimodal']
+        && data.language in ['English', 'Bengali', 'Hindi']
+        && data.attentionPriority in ['low', 'normal', 'high', 'urgent']
+        && data.attentionScore is number && data.attentionScore >= 0 && data.attentionScore <= 100
+        && data.attentionRationale is string && data.attentionRationale.size() <= 240
+        && data.extractedEntities is list && data.extractedEntities.size() <= 10
+        && data.retrievedMemoryIds is list && data.retrievedMemoryIds.size() <= 16
+        && data.retrievedCount is number && data.retrievedCount >= 0
+        && data.workingMemoryCount is number && data.workingMemoryCount >= 0
+        && data.reasoningSummary is string && data.reasoningSummary.size() <= 800
+        && data.alternativesConsidered is list && data.alternativesConsidered.size() <= 6
+        && data.planSteps is list && data.planSteps.size() <= 10
+        && data.decisionOutcome in ['responded', 'handed_over', 'executed', 'awaiting_confirmation', 'blocked', 'error']
+        && data.decisionReason is string && data.decisionReason.size() <= 300
+        && data.selfMonitoringFlags is list && data.selfMonitoringFlags.size() <= 8
+        && data.uncertaintyNote is string && data.uncertaintyNote.size() <= 300
+        && data.durationMs is number && data.durationMs >= 0
+        && data.timestamp is number;
+    }
+
+    function isValidOwnerDevice(data, userId, deviceId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'deviceName', 'platform', 'userAgentSummary',
+          'appMode', 'status', 'isPrimary', 'requestedAt', 'lastActiveAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'deviceName', 'platform', 'userAgentSummary',
+          'appMode', 'status', 'isPrimary', 'requestedAt', 'lastActiveAt',
+          'approvedAt', 'revokedAt'
+        ])
+        && isValidId(data.id) && data.id == deviceId && data.id.size() >= 6 && data.id.size() <= 64
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80
+        && data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 60
+        && data.userAgentSummary is string && data.userAgentSummary.size() <= 140
+        && data.appMode in ['desktop', 'web']
+        && data.status in ['pending', 'approved', 'revoked']
+        && data.isPrimary is bool
+        && data.requestedAt is number && data.requestedAt >= 0
+        && data.lastActiveAt is number && data.lastActiveAt >= 0
+        && (!('approvedAt' in data) || (data.approvedAt is number && data.approvedAt >= 0))
+        && (!('revokedAt' in data) || (data.revokedAt is number && data.revokedAt >= 0));
+    }
+
+    function isValidDeviceNotification(data, userId, notifId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'deviceId', 'deviceName', 'message', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'deviceId', 'deviceName', 'message', 'read', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == notifId && data.id.size() >= 6 && data.id.size() <= 80
+        && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidId(data.deviceId) && data.deviceId.size() >= 6 && data.deviceId.size() <= 64
+        && data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 300
+        && data.read is bool
+        && data.createdAt is number && data.createdAt >= 0;
+    }
+
+    // Legacy MYRA memories (preserved untouched, restricted strictly to verified MYRA Owner)
+    match /users/{userId}/memories/{memoryId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(memoryId);
+      allow list: if isVerifiedOwner(userId) && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(memoryId)
+        && isValidMemoryEntry(incoming(), userId, memoryId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(memoryId)
+        && isValidMemoryEntry(incoming(), userId, memoryId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().source == existing().source
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'key', 'title', 'value', 'summary', 'polarity', 'language', 'tags', 'confidence', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(memoryId)
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // Owner-controlled device authorization registry
+    match /users/{userId}/devices/{deviceId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(deviceId);
+      allow list: if isVerifiedOwner(userId) && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(deviceId)
+        && isValidOwnerDevice(incoming(), userId, deviceId);
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(deviceId)
+        && isValidOwnerDevice(incoming(), userId, deviceId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().requestedAt == existing().requestedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'deviceName', 'platform', 'userAgentSummary', 'appMode', 'status', 'isPrimary',
+          'lastActiveAt', 'approvedAt', 'revokedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(deviceId)
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // Owner notifications for newly registered devices awaiting approval
+    match /users/{userId}/device_notifications/{notifId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(notifId);
+      allow list: if isVerifiedOwner(userId) && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(notifId)
+        && isValidDeviceNotification(incoming(), userId, notifId);
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(notifId)
+        && isValidDeviceNotification(incoming(), userId, notifId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().deviceId == existing().deviceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(notifId)
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // Five Independent AI Brains: strictly scoped by userId AND brainId
+    match /users/{userId}/brains/{brainId}/memories/{memoryId} {
+      allow get: if isVerifiedOwner(userId) && isValidBrainId(brainId) && isValidId(memoryId);
+      allow list: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.agentId == brainId;
+      allow create: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidBrainMemory(incoming(), userId, brainId, memoryId);
+      allow update: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidBrainMemory(incoming(), userId, brainId, memoryId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().agentId == existing().agentId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && existing().ownerUid == request.auth.uid
+        && existing().agentId == brainId;
+    }
+
+    match /users/{userId}/brains/{brainId}/conversations/{msgId} {
+      allow get: if isVerifiedOwner(userId) && isValidBrainId(brainId) && isValidId(msgId);
+      allow list: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.agentId == brainId;
+      allow create: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidBrainConversation(incoming(), userId, brainId, msgId);
+      allow update: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidBrainConversation(incoming(), userId, brainId, msgId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().agentId == existing().agentId;
+      allow delete: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && existing().ownerUid == request.auth.uid
+        && existing().agentId == brainId;
+    }
+
+    match /users/{userId}/brains/{brainId}/audit_logs/{logId} {
+      allow get: if isVerifiedOwner(userId) && isValidBrainId(brainId) && isValidId(logId);
+      allow list: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.agentId == brainId;
+      allow create: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidBrainAudit(incoming(), userId, brainId, logId);
+      allow update, delete: if false;
+    }
+
+    match /users/{userId}/brains/{brainId}/share_requests/{reqId} {
+      allow get: if isVerifiedOwner(userId) && isValidBrainId(brainId) && isValidId(reqId);
+      allow list: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.toAgent == brainId;
+      allow create: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidBrainShareRequest(incoming(), userId, brainId, reqId);
+      allow update: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidBrainShareRequest(incoming(), userId, brainId, reqId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().toAgent == existing().toAgent
+        && incoming().fromAgent == existing().fromAgent;
+      allow delete: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    match /users/{userId}/brains/{brainId}/config/settings {
+      allow get: if isVerifiedOwner(userId) && isValidBrainId(brainId);
+      allow create, update: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidBrainConfig(incoming(), userId, brainId);
+      allow delete: if false;
+    }
+
+    match /users/{userId}/brains/{brainId}/working_memory/{itemId} {
+      allow get: if isVerifiedOwner(userId) && isValidBrainId(brainId) && isValidId(itemId);
+      allow list: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.agentId == brainId;
+      allow create: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidWorkingMemory(incoming(), userId, brainId, itemId);
+      allow update: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidWorkingMemory(incoming(), userId, brainId, itemId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().agentId == existing().agentId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && existing().ownerUid == request.auth.uid
+        && existing().agentId == brainId;
+    }
+
+    match /users/{userId}/brains/{brainId}/learning_candidates/{candidateId} {
+      allow get: if isVerifiedOwner(userId) && isValidBrainId(brainId) && isValidId(candidateId);
+      allow list: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.agentId == brainId;
+      allow create: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidLearningCandidate(incoming(), userId, brainId, candidateId);
+      allow update: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidLearningCandidate(incoming(), userId, brainId, candidateId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().agentId == existing().agentId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && existing().ownerUid == request.auth.uid
+        && existing().agentId == brainId;
+    }
+
+    match /users/{userId}/brains/{brainId}/cognitive_traces/{traceId} {
+      allow get: if isVerifiedOwner(userId) && isValidBrainId(brainId) && isValidId(traceId);
+      allow list: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.agentId == brainId;
+      allow create: if isVerifiedOwner(userId) && isValidBrainId(brainId)
+        && isValidCognitiveTrace(incoming(), userId, brainId, traceId);
+      allow update, delete: if false;
+    }
+  }
+}

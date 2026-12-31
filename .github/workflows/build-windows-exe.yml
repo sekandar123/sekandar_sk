@@ -1,0 +1,47 @@
+name: Build MYRA AI Windows Installer (.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'electron/**'
+      - 'windows-desktop/myra.ico'
+      - 'windows-desktop/myra_clap_wake.py'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: electron
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Copy custom MYRA icon
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path assets | Out-Null
+          Copy-Item -Force ..\windows-desktop\myra.ico assets\myra.ico
+
+      - name: Install Electron dependencies
+        run: npm install
+
+      - name: Verify Electron scripts
+        run: npm run verify
+
+      - name: Build Windows 10 x64 NSIS installer (.exe)
+        run: npm run dist:win
+
+      - name: Upload MYRA AI Setup Installer (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MYRA-AI-Windows-Installer
+          path: electron/dist-installer/*.exe
+          if-no-files-found: error

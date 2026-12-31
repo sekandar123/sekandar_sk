@@ -1,0 +1,52 @@
+appId: com.myraai.desktop
+productName: MYRA AI
+copyright: Copyright © 2026 MYRA AI
+directories:
+  output: dist-installer
+  buildResources: assets
+
+files:
+  - main.js
+  - preload.js
+  - splash.html
+  - config.html
+  - assets/**/*
+  - package.json
+  # Strictly exclude any secrets, env files, or local runtime state
+  - '!**/.env*'
+  - '!**/data/**'
+  - '!**/firebase-admin*'
+  - '!**/*.key'
+  - '!**/*.pem'
+
+extraResources:
+  - from: ../windows-desktop/myra_clap_wake.py
+    to: clap-wake/myra_clap_wake.py
+  - from: ../windows-desktop/requirements.txt
+    to: clap-wake/requirements.txt
+  - from: ../windows-desktop/myra.ico
+    to: assets/myra.ico
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: assets/myra.ico
+  artifactName: MYRA AI Setup ${version}.exe
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: MYRA AI
+  installerIcon: assets/myra.ico
+  uninstallerIcon: assets/myra.ico
+  installerHeaderIcon: assets/myra.ico
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  uninstallDisplayName: MYRA AI

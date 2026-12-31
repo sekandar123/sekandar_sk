@@ -1,0 +1,277 @@
+{
+  "entities": {
+    "MemoryEntry": {
+      "title": "MemoryEntry",
+      "description": "A single persistent personal memory entry owned exclusively by an authenticated MYRA AI user (legacy preserved path).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": {
+          "type": "string",
+          "enum": ["personal_info", "food", "clothing", "colors", "hobbies", "communication", "routine", "dates", "goals", "conversation"],
+          "maxLength": 32
+        },
+        "key": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "value": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 700 },
+        "polarity": { "type": "string", "enum": ["like", "dislike", "neutral", "goal", "fact"], "maxLength": 16 },
+        "language": { "type": "string", "enum": ["English", "Bengali", "Hindi"], "maxLength": 16 },
+        "tags": { "type": "array", "description": "Bounded bilingual search keywords (max 8 entries)." },
+        "source": { "type": "string", "enum": ["voice", "chat", "manual", "summary"], "maxLength": 16 },
+        "confidence": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "category", "key", "title", "value", "summary", "polarity", "language", "tags", "source", "confidence", "createdAt", "updatedAt"]
+    },
+    "BrainMemoryEntry": {
+      "title": "BrainMemoryEntry",
+      "description": "An isolated long-term, preference, project, coding, or important-conversation memory record owned by one specific AI brain.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "enum": ["myra", "friday", "jarvis", "ultron", "venom"], "maxLength": 16 },
+        "memoryType": { "type": "string", "enum": ["long_term", "preference", "project", "coding", "important_chat"], "maxLength": 24 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "tags": { "type": "array", "description": "Max 8 short keywords." },
+        "language": { "type": "string", "enum": ["English", "Bengali", "Hindi"], "maxLength": 16 },
+        "importance": { "type": "number" },
+        "source": { "type": "string", "enum": ["manual", "chat", "voice", "import", "migration", "shared", "learning"], "maxLength": 20 },
+        "visibility": { "type": "string", "enum": ["private", "shareable"], "maxLength": 16 },
+        "retrievalCount": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "agentId", "memoryType", "category", "title", "content", "summary", "tags", "language", "importance", "source", "visibility", "retrievalCount", "createdAt", "updatedAt"]
+    },
+    "BrainConversationEntry": {
+      "title": "BrainConversationEntry",
+      "description": "Short-term conversation turn stored independently per brain.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "enum": ["myra", "friday", "jarvis", "ultron", "venom"], "maxLength": 16 },
+        "role": { "type": "string", "enum": ["user", "agent", "system"], "maxLength": 16 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "language": { "type": "string", "enum": ["English", "Bengali", "Hindi"], "maxLength": 16 },
+        "isImportant": { "type": "boolean" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "agentId", "role", "text", "language", "isImportant", "sessionId", "createdAt"]
+    },
+    "BrainAuditLog": {
+      "title": "BrainAuditLog",
+      "description": "Immutable creation, update, deletion, export, import, and sharing event log for one AI brain.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "enum": ["myra", "friday", "jarvis", "ultron", "venom"], "maxLength": 16 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "targetId": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "agentId", "action", "targetType", "targetId", "summary", "timestamp"]
+    },
+    "BrainShareRequest": {
+      "title": "BrainShareRequest",
+      "description": "Cross-agent memory sharing request requiring explicit user approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromAgent": { "type": "string", "enum": ["myra", "friday", "jarvis", "ultron", "venom"], "maxLength": 16 },
+        "toAgent": { "type": "string", "enum": ["myra", "friday", "jarvis", "ultron", "venom"], "maxLength": 16 },
+        "memoryId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "memoryTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "denied", "revoked"], "maxLength": 16 },
+        "createdAt": { "type": "number" },
+        "resolvedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "fromAgent", "toAgent", "memoryId", "memoryTitle", "reason", "status", "createdAt"]
+    },
+    "BrainConfig": {
+      "title": "BrainConfig",
+      "description": "Per-brain retrieval and privacy permission configuration.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "enum": ["myra", "friday", "jarvis", "ultron", "venom"], "maxLength": 16 },
+        "autoCapture": { "type": "boolean" },
+        "maxContextItems": { "type": "number" },
+        "retentionDays": { "type": "number" },
+        "requireShareConfirmation": { "type": "boolean" },
+        "allowExport": { "type": "boolean" },
+        "allowedShareTargets": { "type": "array", "description": "Subset of agent IDs allowed to request access." },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid", "agentId", "autoCapture", "maxContextItems", "retentionDays", "requireShareConfirmation", "allowExport", "allowedShareTargets", "updatedAt"]
+    },
+    "WorkingMemoryEntry": {
+      "title": "WorkingMemoryEntry",
+      "description": "Active short-term working memory scratchpad item scoped strictly to one AI brain.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "enum": ["myra", "friday", "jarvis", "ultron", "venom"], "maxLength": 16 },
+        "kind": { "type": "string", "enum": ["goal", "note", "task", "context"], "maxLength": 16 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "pinned": { "type": "boolean" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "agentId", "kind", "title", "content", "pinned", "sessionId", "createdAt", "updatedAt"]
+    },
+    "LearningCandidateEntry": {
+      "title": "LearningCandidateEntry",
+      "description": "Candidate lesson awaiting explicit user approval before promotion into long-term memory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "enum": ["myra", "friday", "jarvis", "ultron", "venom"], "maxLength": 16 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "lesson": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "memoryType": { "type": "string", "enum": ["long_term", "preference", "project", "coding", "important_chat"], "maxLength": 24 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "tags": { "type": "array", "description": "Bounded keyword tags (max 8 entries)." },
+        "language": { "type": "string", "enum": ["English", "Bengali", "Hindi"], "maxLength": 16 },
+        "sourceKind": { "type": "string", "enum": ["feedback_positive", "feedback_correction", "task_outcome", "agent_proposal"], "maxLength": 28 },
+        "sourceNote": { "type": "string", "maxLength": 300 },
+        "relatedMemoryIds": { "type": "array", "description": "Bounded related memory IDs (max 8 entries)." },
+        "confidenceNote": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "maxLength": 16 },
+        "promotedMemoryId": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "number" },
+        "resolvedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "agentId", "title", "lesson", "memoryType", "category", "tags", "language", "sourceKind", "sourceNote", "relatedMemoryIds", "confidenceNote", "status", "createdAt"]
+    },
+    "CognitiveTraceEntry": {
+      "title": "CognitiveTraceEntry",
+      "description": "Compact, append-only record of a real cognitive reasoning cycle inside one AI brain.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "enum": ["myra", "friday", "jarvis", "ultron", "venom"], "maxLength": 16 },
+        "inputPreview": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "modality": { "type": "string", "enum": ["text", "voice", "image", "multimodal"], "maxLength": 16 },
+        "language": { "type": "string", "enum": ["English", "Bengali", "Hindi"], "maxLength": 16 },
+        "attentionPriority": { "type": "string", "enum": ["low", "normal", "high", "urgent"], "maxLength": 16 },
+        "attentionScore": { "type": "number" },
+        "attentionRationale": { "type": "string", "maxLength": 240 },
+        "extractedEntities": { "type": "array", "description": "Bounded extracted entity tokens (max 10)." },
+        "retrievedMemoryIds": { "type": "array", "description": "Bounded retrieved memory IDs (max 16)." },
+        "retrievedCount": { "type": "number" },
+        "workingMemoryCount": { "type": "number" },
+        "reasoningSummary": { "type": "string", "maxLength": 800 },
+        "alternativesConsidered": { "type": "array", "description": "Bounded alternatives considered (max 6)." },
+        "planSteps": { "type": "array", "description": "Bounded plan steps (max 10)." },
+        "decisionOutcome": { "type": "string", "enum": ["responded", "handed_over", "executed", "awaiting_confirmation", "blocked", "error"], "maxLength": 28 },
+        "decisionReason": { "type": "string", "maxLength": 300 },
+        "selfMonitoringFlags": { "type": "array", "description": "Bounded self-monitoring flags (max 8)." },
+        "uncertaintyNote": { "type": "string", "maxLength": 300 },
+        "durationMs": { "type": "number" },
+        "error": { "type": "string", "maxLength": 300 },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "agentId", "inputPreview", "modality", "language", "attentionPriority", "attentionScore", "attentionRationale", "extractedEntities", "retrievedMemoryIds", "retrievedCount", "workingMemoryCount", "reasoningSummary", "alternativesConsidered", "planSteps", "decisionOutcome", "decisionReason", "selfMonitoringFlags", "uncertaintyNote", "durationMs", "timestamp"]
+    },
+    "OwnerDevice": {
+      "title": "OwnerDevice",
+      "description": "Registered Windows desktop or web device awaiting or holding explicit Owner authorization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "platform": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "userAgentSummary": { "type": "string", "maxLength": 140 },
+        "appMode": { "type": "string", "enum": ["desktop", "web"], "maxLength": 16 },
+        "status": { "type": "string", "enum": ["pending", "approved", "revoked"], "maxLength": 16 },
+        "isPrimary": { "type": "boolean" },
+        "requestedAt": { "type": "number" },
+        "lastActiveAt": { "type": "number" },
+        "approvedAt": { "type": "number" },
+        "revokedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "deviceName", "platform", "userAgentSummary", "appMode", "status", "isPrimary", "requestedAt", "lastActiveAt"]
+    },
+    "OwnerDeviceNotification": {
+      "title": "OwnerDeviceNotification",
+      "description": "Notification alerting the MYRA Owner when a new device requests authorization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 6, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "deviceId", "deviceName", "message", "read", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryEntry" },
+      "description": "Preserved legacy owner-only MYRA memories."
+    },
+    "/users/{userId}/brains/{brainId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/BrainMemoryEntry" },
+      "description": "Isolated memories scoped strictly to one AI brain (myra, friday, jarvis, ultron, venom)."
+    },
+    "/users/{userId}/brains/{brainId}/conversations/{msgId}": {
+      "schema": { "$ref": "#/entities/BrainConversationEntry" },
+      "description": "Short-term conversation history isolated per AI brain."
+    },
+    "/users/{userId}/brains/{brainId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/BrainAuditLog" },
+      "description": "Append-only memory creation, update, deletion, import, export, and sharing audit log."
+    },
+    "/users/{userId}/brains/{brainId}/share_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/BrainShareRequest" },
+      "description": "Pending and resolved cross-agent memory sharing approval requests."
+    },
+    "/users/{userId}/brains/{brainId}/config/settings": {
+      "schema": { "$ref": "#/entities/BrainConfig" },
+      "description": "Per-brain retrieval configuration and privacy permissions."
+    },
+    "/users/{userId}/brains/{brainId}/working_memory/{itemId}": {
+      "schema": { "$ref": "#/entities/WorkingMemoryEntry" },
+      "description": "Bounded active working memory scratchpad items isolated per brain."
+    },
+    "/users/{userId}/brains/{brainId}/learning_candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/LearningCandidateEntry" },
+      "description": "Pending and reviewed learning lessons awaiting explicit owner approval."
+    },
+    "/users/{userId}/brains/{brainId}/cognitive_traces/{traceId}": {
+      "schema": { "$ref": "#/entities/CognitiveTraceEntry" },
+      "description": "Append-only bounded cognitive cycle traces recorded per brain."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/OwnerDevice" },
+      "description": "Owner-controlled device authorization registry for installed desktop and web clients."
+    },
+    "/users/{userId}/device_notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/OwnerDeviceNotification" },
+      "description": "Owner notifications for newly registered devices awaiting approval."
+    }
+  }
+}

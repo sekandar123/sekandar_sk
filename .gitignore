@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+.myra-chrome-profile/
+.myra-whatsapp-auth/
+
